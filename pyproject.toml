@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gnome-theme-manager"
+version = "2026.0.100"
+description = "GNOME Theme Manager — All-in-one Ubuntu & GNOME Theme, Icon, Cursor, Font, Wallpaper, and Extension Manager"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+gnome-theme-manager = "gnome_theme_manager.main:main"
+gtm = "gnome_theme_manager.main:main"
+
+[tool.setuptools.packages.find]
+include = ["gnome_theme_manager*"]
