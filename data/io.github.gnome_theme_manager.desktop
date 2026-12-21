@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=GNOME Theme Manager
+Comment=Install and manage Ubuntu/GNOME themes, icons, cursors, fonts, wallpapers, and extensions
+Exec=gnome-theme-manager
+Icon=io.github.gnome_theme_manager
+Terminal=false
+Type=Application
+Categories=Settings;DesktopSettings;GTK;
+Keywords=theme;icons;cursors;fonts;gnome;gtk;appearance;extensions;
+StartupNotify=true
+StartupWMClass=io.github.gnome_theme_manager
