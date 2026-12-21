@@ -65,7 +65,7 @@ No `pip` or third-party Python packages are required.
 ### 1. Clone or Download the Repository
 
 ```bash
-git clone <your-repo-url> gnomeThemeManager
+git clone https://github.com/vikalp1817243/gnomeThemeManager.git
 cd gnomeThemeManager
 ```
 
