@@ -1,8 +1,10 @@
 # GNOME Theme Manager
 
-**Version:** `2026.0.100` | **License:** [MIT](LICENSE)
+**Version:** `2026.0.200` | **License:** [MIT](LICENSE)
 
 An all-in-one **GTK4 + Libadwaita** desktop app and one-command CLI (`gtm` / `gnome-theme-manager`) for **Ubuntu and GNOME** desktops. Drop any downloaded theme archive, icon pack, cursor pack, font, or wallpaper in one place—without manually creating `~/.themes`, `~/.icons`, or symlinking `~/.config/gtk-4.0`.
+
+![GNOME Theme Manager — Install Tab](assets/install-tab.png)
 
 ---
 
@@ -95,7 +97,7 @@ Verify installation:
 
 ```bash
 gtm --version
-# GNOME Theme Manager 2026.0.100
+# GNOME Theme Manager 2026.0.200
 ```
 
 ### Running Without Installing
@@ -140,24 +142,34 @@ Open **GNOME Theme Manager** from your App Grid or run `gnome-theme-manager` in 
   - *Modern Apps (GTK4/Libadwaita) Only*
   - *Uninstall Theme* (prompts for confirmation; clears active GTK4 override and dangling legacy symlinks)
 
+![Themes Tab](assets/themes-tab.png)
+
 ### 3. **Icons & Cursors** Tab
 - Displays active Icon Theme, Cursor Theme, and **Cursor Size (px)** (16px–96px).
 - Shows folder icon previews next to each icon pack, separated into **User-Installed** and **System / Built-in** sections.
 - Prompts for confirmation before uninstalling user icon or cursor packs; clears `~/.icons/default/index.theme` if it was managed by GTM and pointed at the removed cursor pack.
+
+![Icons & Cursors Tab](assets/icons-cursors-tab.png)
 
 ### 4. **Fonts & Walls** Tab
 - Configure **Interface Font**, **Document Font**, **Monospace Font**, and **Text Scaling Factor** (0.75–2.00).
 - Manage/remove custom user font packs in `~/.local/share/fonts` (runs `fc-cache -f` automatically).
 - Preview and apply **User-Installed** (`~/.local/share/backgrounds`) vs. **System** (`/usr/share/backgrounds`) wallpapers to both light and dark modes.
 
+![Fonts & Walls Tab](assets/fonts-walls-tab.png)
+
 ### 5. **Extensions** Tab
 - Install curated theming extensions directly from `extensions.gnome.org` (with GNOME Shell version detection and a 50 MiB download safety limit).
 - Toggle any installed extension on/off (automatically reverts the switch if `gnome-extensions` fails).
 - Click the gear icon on enabled extensions to open their preferences window, or the external-link icon to view them on `extensions.gnome.org`.
 
+![Extensions Tab](assets/extensions-tab.png)
+
 ### 6. **Profiles** Tab
 - Restore **User Default** or **System Default (Stock Ubuntu Yaru)**.
 - Save named snapshots of your full setup, apply saved profiles (missing themes/wallpapers are skipped safely with status notes), or export/import profiles as `.json`.
+
+![Profiles Tab](assets/profiles-tab.png)
 
 ---
 
