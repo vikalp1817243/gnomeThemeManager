@@ -459,14 +459,14 @@ def _parse_flatpak_theming_enabled(override_output: str) -> bool:
 def is_flatpak_theming_enabled() -> bool:
     if not is_flatpak_available():
         return False
-    res = subprocess.run(
-        ["flatpak", "override", "--user", "--show"],
-        capture_output=True,
-        text=True,
-    )
-    if res.returncode != 0:
+    xdg_data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    global_override = xdg_data / "flatpak" / "overrides" / "global"
+    if not global_override.is_file():
         return False
-    return _parse_flatpak_theming_enabled(res.stdout)
+    try:
+        return _parse_flatpak_theming_enabled(global_override.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return False
 
 
 def enable_flatpak_theming() -> str:

@@ -17,7 +17,12 @@ from ..utils import esc
 class IconsCursorsPage(Gtk.ScrolledWindow):
     """Browse and apply Icon Themes and Cursor Themes."""
 
-    def __init__(self, on_toast: Callable[[str], None], on_refresh_all: Callable[[], None]):
+    def __init__(
+        self,
+        on_toast: Callable[[str], None],
+        on_refresh_all: Callable[[], None],
+        defer_refresh: bool = False,
+    ):
         super().__init__()
         self.on_toast = on_toast
         self.on_refresh_all = on_refresh_all
@@ -88,7 +93,8 @@ class IconsCursorsPage(Gtk.ScrolledWindow):
         )
         root.append(self.sys_cursor_group)
 
-        self.refresh()
+        if not defer_refresh:
+            self.refresh()
 
     def refresh(self) -> None:
         self._icons, self._cursors = scanner.scan_icon_and_cursor_themes()

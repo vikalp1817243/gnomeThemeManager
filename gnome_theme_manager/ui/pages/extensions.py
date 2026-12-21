@@ -18,7 +18,12 @@ from ..utils import esc
 class ExtensionsPage(Gtk.ScrolledWindow):
     """Browse curated theming extensions and toggle installed GNOME Shell extensions."""
 
-    def __init__(self, on_toast: Callable[[str], None], on_refresh_all: Callable[[], None]):
+    def __init__(
+        self,
+        on_toast: Callable[[str], None],
+        on_refresh_all: Callable[[], None],
+        defer_refresh: bool = False,
+    ):
         super().__init__()
         self.on_toast = on_toast
         self.on_refresh_all = on_refresh_all
@@ -49,7 +54,8 @@ class ExtensionsPage(Gtk.ScrolledWindow):
         self.installed_group.set_title("All Installed Extensions")
         root.append(self.installed_group)
 
-        self.refresh()
+        if not defer_refresh:
+            self.refresh()
 
     def refresh(self) -> None:
         for r in self._suggested_rows:

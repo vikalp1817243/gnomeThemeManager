@@ -43,8 +43,6 @@ class MainWindow(Adw.ApplicationWindow):
         switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
         header.set_title_widget(switcher)
 
-        window_title = Adw.WindowTitle(title=APP_NAME)
-
         about_btn = Gtk.Button.new_from_icon_name("help-about-symbolic")
         about_btn.set_tooltip_text(f"About {APP_NAME}")
         about_btn.connect("clicked", lambda *_: self._show_about())
@@ -55,28 +53,30 @@ class MainWindow(Adw.ApplicationWindow):
         refresh_btn.connect("clicked", lambda *_: self.refresh_all())
         header.pack_end(refresh_btn)
 
-        # Bottom switcher bar for narrow screens
         bottom_bar = Adw.ViewSwitcherBar()
         bottom_bar.set_stack(self.stack)
         toolbar_view.add_bottom_bar(bottom_bar)
 
-        breakpoint_narrow = Adw.Breakpoint.new(
-            Adw.BreakpointCondition.parse("max-width: 720sp")
-        )
-        breakpoint_narrow.add_setter(bottom_bar, "reveal", True)
-        breakpoint_narrow.add_setter(header, "title-widget", window_title)
-        self.add_breakpoint(breakpoint_narrow)
-
         # Auto-capture the user's existing customized setup as 'User Default' on first launch
         _path, _prof, created_now = profiles.ensure_user_default_profile()
 
-        # Pages
+        # Build Dashboard immediately; defer heavy scans on hidden tabs until opened
         self.dashboard_page = DashboardPage(self.show_toast, self.refresh_all, lambda: self)
-        self.themes_page = ThemesPage(self.show_toast, self.refresh_all)
-        self.icons_page = IconsCursorsPage(self.show_toast, self.refresh_all)
-        self.fonts_page = FontsWallpapersPage(self.show_toast, self.refresh_all)
-        self.extensions_page = ExtensionsPage(self.show_toast, self.refresh_all)
-        self.profiles_page = ProfilesPage(self.show_toast, self.refresh_all, lambda: self)
+        self.themes_page = ThemesPage(self.show_toast, self.refresh_all, defer_refresh=True)
+        self.icons_page = IconsCursorsPage(self.show_toast, self.refresh_all, defer_refresh=True)
+        self.fonts_page = FontsWallpapersPage(self.show_toast, self.refresh_all, defer_refresh=True)
+        self.extensions_page = ExtensionsPage(self.show_toast, self.refresh_all, defer_refresh=True)
+        self.profiles_page = ProfilesPage(self.show_toast, self.refresh_all, lambda: self, defer_refresh=True)
+
+        self._pages = {
+            "dashboard": self.dashboard_page,
+            "themes": self.themes_page,
+            "icons": self.icons_page,
+            "fonts": self.fonts_page,
+            "extensions": self.extensions_page,
+            "profiles": self.profiles_page,
+        }
+        self._dirty_pages: set[str] = {"themes", "icons", "fonts", "extensions", "profiles"}
 
         self._add_page(self.dashboard_page, "dashboard", "Install", "folder-download-symbolic")
         self._add_page(self.themes_page, "themes", "Themes", "applications-graphics-symbolic")
@@ -85,12 +85,22 @@ class MainWindow(Adw.ApplicationWindow):
         self._add_page(self.extensions_page, "extensions", "Extensions", "application-x-addon-symbolic")
         self._add_page(self.profiles_page, "profiles", "Profiles", "document-save-symbolic")
 
+        self.stack.connect("notify::visible-child-name", self._on_tab_changed)
+
         if created_now:
             self.show_toast("Saved your current customized setup as 'User Default' so you can revert anytime.")
 
     def _add_page(self, widget: Gtk.Widget, name: str, title: str, icon_name: str) -> None:
         page = self.stack.add_titled_with_icon(widget, name, title, icon_name)
         page.set_needs_attention(False)
+
+    def _on_tab_changed(self, stack: Adw.ViewStack, _pspec) -> None:
+        name = stack.get_visible_child_name()
+        if name and name in self._dirty_pages:
+            self._dirty_pages.discard(name)
+            page = self._pages.get(name)
+            if page is not None:
+                page.refresh()
 
     def show_toast(self, message: str) -> None:
         toast = Adw.Toast.new(message)
@@ -109,9 +119,10 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present(self)
 
     def refresh_all(self) -> None:
-        self.dashboard_page.refresh()
-        self.themes_page.refresh()
-        self.icons_page.refresh()
-        self.fonts_page.refresh()
-        self.extensions_page.refresh()
-        self.profiles_page.refresh()
+        visible = self.stack.get_visible_child_name() or "dashboard"
+        for name, page in self._pages.items():
+            if name == visible or name == "dashboard":
+                self._dirty_pages.discard(name)
+                page.refresh()
+            else:
+                self._dirty_pages.add(name)

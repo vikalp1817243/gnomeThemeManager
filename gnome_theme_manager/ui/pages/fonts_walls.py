@@ -2,28 +2,40 @@
 
 from __future__ import annotations
 
+import threading
+from pathlib import Path
 from typing import Callable
 
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk
 
 from ...core import gsettings, installer, scanner
 from ..utils import esc
+
+_THUMB_CACHE: dict[Path, Gdk.Texture] = {}
 
 
 class FontsWallpapersPage(Gtk.ScrolledWindow):
     """Manage desktop fonts, text scaling, user font packs, and wallpapers."""
 
-    def __init__(self, on_toast: Callable[[str], None], on_refresh_all: Callable[[], None]):
+    def __init__(
+        self,
+        on_toast: Callable[[str], None],
+        on_refresh_all: Callable[[], None],
+        defer_refresh: bool = False,
+    ):
         super().__init__()
         self.on_toast = on_toast
         self.on_refresh_all = on_refresh_all
         self._font_rows: list[Gtk.Widget] = []
         self._user_wall_rows: list[Gtk.Widget] = []
         self._sys_wall_rows: list[Gtk.Widget] = []
+        self._thumb_gen = 0
 
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
@@ -83,7 +95,8 @@ class FontsWallpapersPage(Gtk.ScrolledWindow):
         self.sys_wall_group.set_description("Default Ubuntu wallpapers.")
         root.append(self.sys_wall_group)
 
-        self.refresh()
+        if not defer_refresh:
+            self.refresh()
 
     def _make_font_entry_row(self, title: str, setter: Callable[[str], None]) -> Adw.EntryRow:
         row = Adw.EntryRow()
@@ -111,6 +124,9 @@ class FontsWallpapersPage(Gtk.ScrolledWindow):
             self.on_toast(f"Error: {exc}")
 
     def refresh(self) -> None:
+        self._thumb_gen += 1
+        current_gen = self._thumb_gen
+
         self.iface_font_row.set_text(gsettings.get_interface_font())
         self.doc_font_row.set_text(gsettings.get_document_font())
         self.mono_font_row.set_text(gsettings.get_monospace_font())
@@ -158,12 +174,14 @@ class FontsWallpapersPage(Gtk.ScrolledWindow):
         user_walls = [w for w in wallpapers if w.is_user]
         sys_walls = [w for w in wallpapers if not w.is_user]
 
+        pending_thumbs: list[tuple[Gtk.Picture, Path]] = []
         self._populate_wall_group(
             self.user_wall_group,
             self._user_wall_rows,
             user_walls,
             active_uri,
             empty_msg="No user-installed wallpapers yet — add one on the Install tab.",
+            pending_thumbs=pending_thumbs,
         )
         self._populate_wall_group(
             self.sys_wall_group,
@@ -171,7 +189,11 @@ class FontsWallpapersPage(Gtk.ScrolledWindow):
             sys_walls[:30],
             active_uri,
             empty_msg="No system wallpapers found.",
+            pending_thumbs=pending_thumbs,
         )
+
+        if pending_thumbs:
+            self._load_thumbs_async(pending_thumbs, current_gen)
 
     def _populate_wall_group(
         self,
@@ -180,6 +202,7 @@ class FontsWallpapersPage(Gtk.ScrolledWindow):
         items: list[scanner.InstalledWallpaper],
         active_uri: str,
         empty_msg: str,
+        pending_thumbs: list[tuple[Gtk.Picture, Path]],
     ) -> None:
         if not items:
             row = Adw.ActionRow(title=empty_msg)
@@ -192,10 +215,15 @@ class FontsWallpapersPage(Gtk.ScrolledWindow):
             is_active = wp.path.resolve().as_uri() == active_uri
             row.set_subtitle(esc("Active" if is_active else str(wp.path.parent)))
 
-            thumb = Gtk.Picture.new_for_file(Gio.File.new_for_path(str(wp.path)))
+            thumb = Gtk.Picture()
             thumb.set_size_request(64, 40)
             thumb.set_content_fit(Gtk.ContentFit.COVER)
             thumb.set_valign(Gtk.Align.CENTER)
+            cached = _THUMB_CACHE.get(wp.path)
+            if cached is not None:
+                thumb.set_paintable(cached)
+            else:
+                pending_thumbs.append((thumb, wp.path))
             row.add_prefix(thumb)
 
             btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -216,6 +244,29 @@ class FontsWallpapersPage(Gtk.ScrolledWindow):
             row.add_suffix(btn_box)
             group.add(row)
             rows_list.append(row)
+
+    def _load_thumbs_async(self, items: list[tuple[Gtk.Picture, Path]], gen: int) -> None:
+        def worker():
+            for pic, img_path in items:
+                if gen != self._thumb_gen:
+                    return
+                try:
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(img_path), 96, 60, True)
+                    if pb is None:
+                        continue
+                    tex = Gdk.Texture.new_for_pixbuf(pb)
+                    _THUMB_CACHE[img_path] = tex
+
+                    def _apply(p=pic, t=tex, g=gen):
+                        if g == self._thumb_gen:
+                            p.set_paintable(t)
+                        return False
+
+                    GLib.idle_add(_apply)
+                except Exception:
+                    continue
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _apply_wallpaper(self, wp: scanner.InstalledWallpaper) -> None:
         try:

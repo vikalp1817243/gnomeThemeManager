@@ -24,6 +24,7 @@ class ProfilesPage(Gtk.ScrolledWindow):
         on_toast: Callable[[str], None],
         on_refresh_all: Callable[[], None],
         get_parent_window: Callable[[], Gtk.Window],
+        defer_refresh: bool = False,
     ):
         super().__init__()
         self.on_toast = on_toast
@@ -97,7 +98,8 @@ class ProfilesPage(Gtk.ScrolledWindow):
         self.list_group = Adw.PreferencesGroup(title="Saved Custom Profiles")
         root.append(self.list_group)
 
-        self.refresh()
+        if not defer_refresh:
+            self.refresh()
 
     def refresh(self) -> None:
         ud = profiles.get_user_default_profile()

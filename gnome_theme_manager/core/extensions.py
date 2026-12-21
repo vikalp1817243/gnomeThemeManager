@@ -106,8 +106,54 @@ def get_gnome_shell_version() -> str:
     return "46"
 
 
+def _list_extensions_via_dbus() -> Optional[dict[str, InstalledExtension]]:
+    try:
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio, GLib
+
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        res = bus.call_sync(
+            "org.gnome.Shell",
+            "/org/gnome/Shell",
+            "org.gnome.Shell.Extensions",
+            "ListExtensions",
+            None,
+            GLib.VariantType("(a{sa{sv}})"),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+        )
+        raw = res.unpack()[0]
+        result: dict[str, InstalledExtension] = {}
+        for uuid, info in raw.items():
+            ver_raw = info.get("version", "")
+            if isinstance(ver_raw, float) and ver_raw.is_integer():
+                ver = str(int(ver_raw))
+            elif ver_raw != "":
+                ver = str(ver_raw)
+            else:
+                ver = ""
+            enabled = bool(info.get("enabled", False)) or info.get("state") == 1.0
+            result[uuid] = InstalledExtension(
+                uuid=uuid,
+                name=str(info.get("name") or uuid),
+                enabled=enabled,
+                version=ver,
+                description=str(info.get("description") or ""),
+            )
+        return result
+    except Exception:
+        return None
+
+
 def list_installed_extensions() -> dict[str, InstalledExtension]:
-    """Return mapping of uuid -> InstalledExtension."""
+    """Return mapping of uuid -> InstalledExtension (fast D-Bus lookup with CLI fallback)."""
+    dbus_res = _list_extensions_via_dbus()
+    if dbus_res is not None:
+        return dbus_res
+
     if not is_gnome_extensions_available():
         return {}
 

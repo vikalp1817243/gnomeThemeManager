@@ -1,4 +1,4 @@
-"""Safe wrapper around GNOME gsettings for theming, appearance, and Ubuntu Dock."""
+"""Fast in-process Gio.Settings wrapper (with gsettings CLI fallback) for theming, appearance, and Ubuntu Dock."""
 
 from __future__ import annotations
 
@@ -20,9 +20,62 @@ _USER_THEME_SCHEMA_DIRS = [
     Path("/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/schemas"),
 ]
 
+try:
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    _HAS_GIO = True
+except Exception:
+    Gio = None  # type: ignore
+    GLib = None  # type: ignore
+    _HAS_GIO = False
+
+_SETTINGS_CACHE: dict[str, Optional["Gio.Settings"]] = {}
+_DEFAULT_SOURCE = Gio.SettingsSchemaSource.get_default() if _HAS_GIO else None
+
 
 def is_gsettings_available() -> bool:
-    return shutil.which("gsettings") is not None
+    return _HAS_GIO or shutil.which("gsettings") is not None
+
+
+def _find_user_theme_schemadir() -> Optional[Path]:
+    for d in _USER_THEME_SCHEMA_DIRS:
+        if (d / "gschemas.compiled").is_file():
+            return d
+    return None
+
+
+def _get_gio_settings(schema: str) -> Optional["Gio.Settings"]:
+    if not _HAS_GIO:
+        return None
+    if schema in _SETTINGS_CACHE:
+        return _SETTINGS_CACHE[schema]
+
+    schema_obj = _DEFAULT_SOURCE.lookup(schema, True) if _DEFAULT_SOURCE else None
+    if schema_obj is None and schema == USER_THEME_SCHEMA:
+        sdir = _find_user_theme_schemadir()
+        if sdir is not None:
+            try:
+                src = Gio.SettingsSchemaSource.new_from_directory(
+                    str(sdir), _DEFAULT_SOURCE, False
+                )
+                schema_obj = src.lookup(schema, True)
+            except Exception:
+                schema_obj = None
+
+    if schema_obj is None:
+        _SETTINGS_CACHE[schema] = None
+        return None
+
+    settings_obj = Gio.Settings.new_full(schema_obj, None, None)
+    _SETTINGS_CACHE[schema] = settings_obj
+    return settings_obj
+
+
+def _has_schema(schema: str) -> bool:
+    return _get_gio_settings(schema) is not None
 
 
 def _run_gsettings(args: list[str], schema_dir: Optional[Path] = None) -> subprocess.CompletedProcess[str]:
@@ -33,23 +86,6 @@ def _run_gsettings(args: list[str], schema_dir: Optional[Path] = None) -> subpro
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
-def _find_user_theme_schemadir() -> Optional[Path]:
-    res = _run_gsettings(["list-schemas"])
-    if res.returncode == 0 and USER_THEME_SCHEMA in res.stdout.splitlines():
-        return None
-    for d in _USER_THEME_SCHEMA_DIRS:
-        if (d / "gschemas.compiled").is_file():
-            return d
-    return None
-
-
-def _has_schema(schema: str) -> bool:
-    if not is_gsettings_available():
-        return False
-    res = _run_gsettings(["list-schemas"])
-    return res.returncode == 0 and schema in res.stdout.splitlines()
-
-
 def _strip_quotes(val: str) -> str:
     val = val.strip()
     if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
@@ -58,7 +94,27 @@ def _strip_quotes(val: str) -> str:
 
 
 def get_setting(schema: str, key: str, default: str = "") -> str:
-    if not is_gsettings_available():
+    gs = _get_gio_settings(schema)
+    if gs is not None:
+        try:
+            schema_obj = gs.props.settings_schema
+            if schema_obj and schema_obj.has_key(key):
+                var = gs.get_value(key)
+                t = var.get_type_string()
+                if t == "s":
+                    return var.get_string()
+                if t == "b":
+                    return "true" if var.get_boolean() else "false"
+                if t in ("i", "u", "x", "t"):
+                    return str(var.unpack())
+                if t == "d":
+                    return str(var.get_double())
+                return str(var.unpack())
+        except Exception:
+            pass
+        return default
+
+    if not shutil.which("gsettings"):
         return default
     schema_dir = _find_user_theme_schemadir() if schema == USER_THEME_SCHEMA else None
     res = _run_gsettings(["get", schema, key], schema_dir=schema_dir)
@@ -68,7 +124,31 @@ def get_setting(schema: str, key: str, default: str = "") -> str:
 
 
 def set_setting(schema: str, key: str, value: str) -> None:
-    if not is_gsettings_available():
+    gs = _get_gio_settings(schema)
+    if gs is not None:
+        schema_obj = gs.props.settings_schema
+        if not schema_obj or not schema_obj.has_key(key):
+            raise RuntimeError(f"Schema {schema} has no key {key}")
+        key_obj = schema_obj.get_key(key)
+        t = key_obj.get_value_type().dup_string()
+        if t == "s":
+            ok = gs.set_string(key, value)
+        elif t == "b":
+            ok = gs.set_boolean(key, value.strip().lower() == "true")
+        elif t == "i":
+            ok = gs.set_int(key, int(value))
+        elif t == "u":
+            ok = gs.set_uint(key, int(value))
+        elif t == "d":
+            ok = gs.set_double(key, float(value))
+        else:
+            ok = gs.set_value(key, GLib.Variant.parse(key_obj.get_value_type(), value, None, None))
+        if not ok:
+            raise RuntimeError(f"Failed to set {schema} {key}")
+        Gio.Settings.sync()
+        return
+
+    if not shutil.which("gsettings"):
         raise RuntimeError("gsettings is not available on this system.")
     schema_dir = _find_user_theme_schemadir() if schema == USER_THEME_SCHEMA else None
     res = _run_gsettings(["set", schema, key, value], schema_dir=schema_dir)
@@ -78,13 +158,31 @@ def set_setting(schema: str, key: str, value: str) -> None:
 
 
 def reset_setting(schema: str, key: str) -> None:
-    if not is_gsettings_available():
+    gs = _get_gio_settings(schema)
+    if gs is not None:
+        try:
+            schema_obj = gs.props.settings_schema
+            if schema_obj and schema_obj.has_key(key):
+                gs.reset(key)
+                Gio.Settings.sync()
+                return
+        except Exception:
+            pass
+    if not shutil.which("gsettings"):
         return
     schema_dir = _find_user_theme_schemadir() if schema == USER_THEME_SCHEMA else None
     _run_gsettings(["reset", schema, key], schema_dir=schema_dir)
 
 
 def get_int_setting(schema: str, key: str, default: int = 0) -> int:
+    gs = _get_gio_settings(schema)
+    if gs is not None:
+        try:
+            schema_obj = gs.props.settings_schema
+            if schema_obj and schema_obj.has_key(key):
+                return int(gs.get_int(key))
+        except Exception:
+            pass
     raw = get_setting(schema, key, str(default))
     try:
         return int(raw)
@@ -93,6 +191,14 @@ def get_int_setting(schema: str, key: str, default: int = 0) -> int:
 
 
 def get_bool_setting(schema: str, key: str, default: bool = False) -> bool:
+    gs = _get_gio_settings(schema)
+    if gs is not None:
+        try:
+            schema_obj = gs.props.settings_schema
+            if schema_obj and schema_obj.has_key(key):
+                return bool(gs.get_boolean(key))
+        except Exception:
+            pass
     raw = get_setting(schema, key, str(default).lower()).lower()
     if raw == "true":
         return True
@@ -102,6 +208,14 @@ def get_bool_setting(schema: str, key: str, default: bool = False) -> bool:
 
 
 def get_float_setting(schema: str, key: str, default: float = 1.0) -> float:
+    gs = _get_gio_settings(schema)
+    if gs is not None:
+        try:
+            schema_obj = gs.props.settings_schema
+            if schema_obj and schema_obj.has_key(key):
+                return float(gs.get_double(key))
+        except Exception:
+            pass
     raw = get_setting(schema, key, str(default))
     try:
         return float(raw)
@@ -132,11 +246,7 @@ def set_shell_theme(name: str) -> None:
 
 
 def is_user_theme_schema_available() -> bool:
-    if not is_gsettings_available():
-        return False
-    if _has_schema(USER_THEME_SCHEMA):
-        return True
-    return _find_user_theme_schemadir() is not None
+    return _has_schema(USER_THEME_SCHEMA)
 
 
 def get_icon_theme() -> str:
@@ -153,7 +263,6 @@ def get_cursor_theme() -> str:
 
 def set_cursor_theme(name: str) -> None:
     set_setting(INTERFACE_SCHEMA, "cursor-theme", name)
-    # Also update ~/.icons/default/index.theme so XWayland, Snap, and Electron apps match
     try:
         installer.set_default_cursor_inherits(name)
     except Exception:
@@ -261,7 +370,6 @@ def set_dock_icon_size(size: int) -> None:
 
 
 def get_dock_autohide() -> bool:
-    # dock-fixed=false means intellihide/autohide is enabled
     return not get_bool_setting(DOCK_SCHEMA, "dock-fixed", True)
 
 
