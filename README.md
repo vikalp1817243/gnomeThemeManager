@@ -1,6 +1,6 @@
 # GNOME Theme Manager
 
-**Version:** `2026.0.200` | **License:** [MIT](LICENSE)
+**Version:** `2026.2.100` | **License:** [MIT](LICENSE)
 
 An all-in-one **GTK4 + Libadwaita** desktop app and one-command CLI (`gtm` / `gnome-theme-manager`) for **Ubuntu and GNOME** desktops. Drop any downloaded theme archive, icon pack, cursor pack, font, or wallpaper in one place—without manually creating `~/.themes`, `~/.icons`, or symlinking `~/.config/gtk-4.0`.
 
@@ -97,7 +97,7 @@ Verify installation:
 
 ```bash
 gtm --version
-# GNOME Theme Manager 2026.0.200
+# GNOME Theme Manager 2026.2.100
 ```
 
 ### Running Without Installing

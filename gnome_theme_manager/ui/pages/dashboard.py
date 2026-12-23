@@ -1,4 +1,4 @@
-"""Dashboard & Quick Install Hub page."""
+"""Overview & Installer landing page."""
 
 from __future__ import annotations
 
@@ -13,197 +13,275 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from ...core import extensions, gsettings, installer, profiles
+from ...core import extensions, gsettings, installer, previews, profiles, scanner
 from ...core.detector import AssetType, DetectedAsset, DetectionSession
 from ..utils import esc
+from ..widgets import make_accent_dot, make_page_header, make_section_header, make_theme_swatch
+
+_ACCENT_COLORS: list[tuple[str, str]] = [
+    ("blue", "#3584e4"),
+    ("teal", "#2190a4"),
+    ("green", "#3a944a"),
+    ("yellow", "#c88800"),
+    ("orange", "#e66100"),
+    ("red", "#e62d42"),
+    ("pink", "#d56199"),
+    ("purple", "#9141ac"),
+    ("slate", "#6f8396"),
+]
 
 
 class DashboardPage(Gtk.ScrolledWindow):
-    """Main landing page with drag-and-drop installer, Ubuntu Dock controls, and dual restore."""
+    """Overview & Installer page matching the Obsidian mockup with full backend capabilities."""
 
     def __init__(
         self,
         on_toast: Callable[[str], None],
         on_refresh_all: Callable[[], None],
         get_parent_window: Callable[[], Gtk.Window],
+        on_navigate: Optional[Callable[[str], None]] = None,
     ):
         super().__init__()
         self.on_toast = on_toast
         self.on_refresh_all = on_refresh_all
         self.get_parent_window = get_parent_window
+        self.on_navigate = on_navigate
         self._is_installing = False
         self._pending_session: Optional[DetectionSession] = None
         self._ext_installing = False
+        self._swatch_gen = 0
         self.connect("destroy", lambda *_: self._clear_pending_session())
 
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
         clamp = Adw.Clamp()
-        clamp.set_maximum_size(860)
-        clamp.set_margin_top(24)
-        clamp.set_margin_bottom(32)
-        clamp.set_margin_start(18)
-        clamp.set_margin_end(18)
+        clamp.set_maximum_size(1020)
+        clamp.set_margin_top(26)
+        clamp.set_margin_bottom(36)
+        clamp.set_margin_start(28)
+        clamp.set_margin_end(28)
         self.set_child(clamp)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         clamp.set_child(root)
 
         # ------------------------------------------------------------------
-        # 1. Smart Upload / Drop / Path Install Card
+        # Header
         # ------------------------------------------------------------------
-        install_group = Adw.PreferencesGroup()
-        install_group.set_title("Install Themes, Icons, Fonts, or Wallpapers")
-        install_group.set_description(
-            "Drop or select any downloaded archive or folder. You will see a preview of what will change before it is applied."
+        backup_btn = Gtk.Button(label="Save Current Profile")
+        backup_btn.add_css_class("gtm-btn-secondary")
+        backup_btn.set_tooltip_text("Snapshot current desktop look as a backup profile")
+        backup_btn.connect("clicked", self._on_quick_backup)
+        root.append(
+            make_page_header(
+                "Overview & Installer",
+                "View current desktop setup and install new components",
+                right_widget=backup_btn,
+            )
         )
-        root.append(install_group)
 
-        drop_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        drop_frame.add_css_class("card")
-        drop_frame.set_margin_top(6)
-        drop_frame.set_margin_bottom(6)
-        drop_frame.set_margin_start(2)
-        drop_frame.set_margin_end(2)
-        drop_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        drop_inner.set_margin_top(20)
-        drop_inner.set_margin_bottom(20)
-        drop_inner.set_margin_start(20)
-        drop_inner.set_margin_end(20)
-        drop_frame.append(drop_inner)
+        # ------------------------------------------------------------------
+        # 1. Current Desktop Setup (4-column grid)
+        # ------------------------------------------------------------------
+        setup_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        setup_sec.append(make_section_header("Current Desktop Setup"))
+        root.append(setup_sec)
 
-        drop_icon = Gtk.Image.new_from_icon_name("folder-download-symbolic")
-        drop_icon.set_pixel_size(40)
-        drop_icon.add_css_class("accent")
-        drop_inner.append(drop_icon)
+        setup_grid = Gtk.FlowBox()
+        setup_grid.add_css_class("gtm-flowbox")
+        setup_grid.set_selection_mode(Gtk.SelectionMode.NONE)
+        setup_grid.set_homogeneous(True)
+        setup_grid.set_min_children_per_line(1)
+        setup_grid.set_max_children_per_line(4)
+        setup_grid.set_column_spacing(12)
+        setup_grid.set_row_spacing(12)
+        setup_sec.append(setup_grid)
 
-        drop_title = Gtk.Label(label="Drag & Drop a Theme Archive, Folder, Font, or Wallpaper")
-        drop_title.add_css_class("title-4")
-        drop_title.set_wrap(True)
-        drop_inner.append(drop_title)
+        # Card 1: Color Scheme
+        c_scheme = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        c_scheme.add_css_class("gtm-card-compact")
+        lbl_s_t = Gtk.Label(label="Color Scheme")
+        lbl_s_t.set_xalign(0)
+        lbl_s_t.add_css_class("gtm-metric-label")
+        c_scheme.append(lbl_s_t)
 
-        drop_sub = Gtk.Label(label="Supports .zip, .tar.gz, .tar.xz, .tar.bz2, .tar.zst, .7z, .ttf, .otf, .png, .jpg")
-        drop_sub.add_css_class("dim-label")
-        drop_sub.set_wrap(True)
-        drop_inner.append(drop_sub)
+        self.scheme_val_lbl = Gtk.Label(label="Dark Mode")
+        self.scheme_val_lbl.set_xalign(0)
+        self.scheme_val_lbl.add_css_class("gtm-metric-value")
+        c_scheme.append(self.scheme_val_lbl)
 
-        path_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        path_box.set_margin_top(6)
+        self._scheme_values = ["default", "prefer-dark", "prefer-light"]
+        self._scheme_labels = ["Default", "Prefer Dark", "Prefer Light"]
+        self.scheme_dd = Gtk.DropDown.new_from_strings(self._scheme_labels)
+        self.scheme_dd.add_css_class("gtm-dropdown")
+        self.scheme_dd.set_hexpand(True)
+        self._scheme_hid = self.scheme_dd.connect("notify::selected", self._on_scheme_changed)
+        c_scheme.append(self.scheme_dd)
+        setup_grid.append(c_scheme)
+
+        # Card 2: Accent Color (with live colored dot)
+        c_accent = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        c_accent.add_css_class("gtm-card-compact")
+        lbl_a_t = Gtk.Label(label="Accent Color")
+        lbl_a_t.set_xalign(0)
+        lbl_a_t.add_css_class("gtm-metric-label")
+        c_accent.append(lbl_a_t)
+
+        self.accent_val_lbl = Gtk.Label(label="Purple")
+        self.accent_val_lbl.set_xalign(0)
+        self.accent_val_lbl.add_css_class("gtm-metric-value")
+        c_accent.append(self.accent_val_lbl)
+
+        self._accent_values = [c[0] for c in _ACCENT_COLORS]
+        self._accent_hex = dict(_ACCENT_COLORS)
+        self.accent_dd = self._build_accent_dropdown()
+        self.accent_dd.add_css_class("gtm-dropdown")
+        self.accent_dd.set_hexpand(True)
+        self._accent_hid = self.accent_dd.connect("notify::selected", self._on_accent_changed)
+        c_accent.append(self.accent_dd)
+        setup_grid.append(c_accent)
+
+        # Card 3: Window Theme
+        self.win_theme_card, self.win_theme_lbl, self.win_swatch_box = self._build_theme_summary_card(
+            "Window Theme",
+            "GTK3 / GTK4",
+            is_shell=False,
+        )
+        setup_grid.append(self.win_theme_card)
+
+        # Card 4: Shell & Dock
+        self.shell_theme_card, self.shell_theme_lbl, self.shell_swatch_box = self._build_theme_summary_card(
+            "Shell & Dock",
+            "GNOME Shell",
+            is_shell=True,
+        )
+        setup_grid.append(self.shell_theme_card)
+
+        # ------------------------------------------------------------------
+        # 2. Install Components (Dashed Drop Zone + Inline Toggles)
+        # ------------------------------------------------------------------
+        install_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        install_sec.append(make_section_header("Install Components"))
+        root.append(install_sec)
+
+        outer_drop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer_drop.add_css_class("gtm-dropzone-outer")
+        install_sec.append(outer_drop)
+
+        self.drop_zone = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.drop_zone.add_css_class("gtm-dropzone")
+        self.drop_zone.set_halign(Gtk.Align.FILL)
+        self.drop_zone.set_valign(Gtk.Align.CENTER)
+        outer_drop.append(self.drop_zone)
+
+        cloud_icon = Gtk.Image.new_from_icon_name("gtm-upload-cloud-symbolic")
+        cloud_icon.set_pixel_size(44)
+        cloud_icon.add_css_class("gtm-dropzone-icon")
+        cloud_icon.set_margin_bottom(2)
+        self.drop_zone.append(cloud_icon)
+
+        dz_title = Gtk.Label(label="Drag & drop a theme, font, icon pack, or wallpaper")
+        dz_title.add_css_class("gtm-section-title")
+        dz_title.set_justify(Gtk.Justification.CENTER)
+        dz_title.set_wrap(True)
+        self.drop_zone.append(dz_title)
+
+        dz_sub = Gtk.Label(
+            label="Supports .zip, .tar.gz, .tar.xz, .tar.bz2, .tar.zst, .7z, .ttf, .otf, .png, .jpg, .webp"
+        )
+        dz_sub.add_css_class("gtm-card-sub")
+        dz_sub.set_justify(Gtk.Justification.CENTER)
+        dz_sub.set_wrap(True)
+        self.drop_zone.append(dz_sub)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        btn_row.set_halign(Gtk.Align.CENTER)
+        btn_row.set_margin_top(10)
+
+        self.choose_file_btn = Gtk.Button(label="Choose File...")
+        self.choose_file_btn.add_css_class("gtm-btn-secondary")
+        self.choose_file_btn.connect("clicked", lambda *_: self.open_file_dialog())
+        btn_row.append(self.choose_file_btn)
+
+        self.choose_dir_btn = Gtk.Button(label="Choose Folder...")
+        self.choose_dir_btn.add_css_class("gtm-btn-secondary")
+        self.choose_dir_btn.connect("clicked", lambda *_: self.open_folder_dialog())
+        btn_row.append(self.choose_dir_btn)
+
+        self.drop_zone.append(btn_row)
+
+        drop_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop_target.connect("drop", self._on_drop_files)
+        drop_target.connect("enter", lambda *_: (self.drop_zone.add_css_class("drag-over"), Gdk.DragAction.COPY)[1])
+        drop_target.connect("leave", lambda *_: self.drop_zone.remove_css_class("drag-over"))
+        self.drop_zone.add_controller(drop_target)
+
+        # Inline two-toggle strip footer (always side-by-side in one row)
+        toggle_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        toggle_strip.add_css_class("gtm-dropzone-footer")
+        toggle_strip.set_homogeneous(True)
+        outer_drop.append(toggle_strip)
+
+        left_tog = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        left_tog.set_margin_end(12)
+        self.auto_apply_sw = Gtk.Switch()
+        self.auto_apply_sw.set_active(True)
+        self.auto_apply_sw.set_valign(Gtk.Align.CENTER)
+        left_tog.append(self.auto_apply_sw)
+        lbl_aa = Gtk.Label(label="Apply automatically after install")
+        lbl_aa.set_xalign(0)
+        lbl_aa.set_hexpand(True)
+        lbl_aa.set_wrap(True)
+        lbl_aa.add_css_class("gtm-card-title")
+        left_tog.append(lbl_aa)
+        toggle_strip.append(left_tog)
+
+        right_tog = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        right_tog.add_css_class("gtm-col-sep")
+        right_tog.set_margin_start(12)
+        right_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        right_inner.set_margin_start(14)
+        self.system_wide_sw = Gtk.Switch()
+        self.system_wide_sw.set_active(False)
+        self.system_wide_sw.set_valign(Gtk.Align.CENTER)
+        right_inner.append(self.system_wide_sw)
+        lbl_sw = Gtk.Label(label="Install for all users (requires admin)")
+        lbl_sw.set_xalign(0)
+        lbl_sw.set_hexpand(True)
+        lbl_sw.set_wrap(True)
+        lbl_sw.add_css_class("gtm-card-title")
+        right_inner.append(lbl_sw)
+        right_tog.append(right_inner)
+        toggle_strip.append(right_tog)
+
+        # Subtle collapsible manual path bar (preserves power-user workflow without cluttering mockup)
+        path_exp = Gtk.Expander(label="Or paste a local archive / folder path")
+        path_exp.add_css_class("gtm-card-sub")
+        path_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        path_row.set_margin_top(8)
         self.path_entry = Gtk.Entry()
         self.path_entry.set_hexpand(True)
         self.path_entry.set_placeholder_text("/home/user/Downloads/my-theme.tar.xz")
         self.path_entry.connect("activate", lambda *_: self._install_from_entry())
-        path_box.append(self.path_entry)
-
-        browse_file_btn = Gtk.Button(label="Browse File")
-        browse_file_btn.connect("clicked", self._on_browse_file)
-        path_box.append(browse_file_btn)
-
-        browse_dir_btn = Gtk.Button(label="Browse Folder")
-        browse_dir_btn.connect("clicked", self._on_browse_folder)
-        path_box.append(browse_dir_btn)
-
+        path_row.append(self.path_entry)
         self.install_btn = Gtk.Button(label="Preview & Install")
-        self.install_btn.add_css_class("suggested-action")
+        self.install_btn.add_css_class("gtm-btn-primary")
         self.install_btn.connect("clicked", lambda *_: self._install_from_entry())
-        path_box.append(self.install_btn)
-
-        drop_inner.append(path_box)
-
-        drop_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
-        drop_target.connect("drop", self._on_drop_files)
-        drop_frame.add_controller(drop_target)
-
-        install_group.add(drop_frame)
-
-        self.auto_apply_row = Adw.SwitchRow()
-        self.auto_apply_row.set_title("Apply Automatically After Install")
-        self.auto_apply_row.set_subtitle("Turn off if you only want to add files to your library without switching now")
-        self.auto_apply_row.set_active(True)
-        install_group.add(self.auto_apply_row)
-
-        self.system_wide_row = Adw.SwitchRow()
-        self.system_wide_row.set_title("Install for All Users (/usr/share)")
-        self.system_wide_row.set_subtitle("Off = your user folder only (~/.local/share). On = requires admin password")
-        self.system_wide_row.set_active(False)
-        install_group.add(self.system_wide_row)
+        path_row.append(self.install_btn)
+        path_exp.set_child(path_row)
+        install_sec.append(path_exp)
 
         # ------------------------------------------------------------------
-        # 2. Current Look & Dual Restore (User Default vs System Default)
+        # 3. Below the fold: Ubuntu Dock Controls (when available)
         # ------------------------------------------------------------------
-        appear_group = Adw.PreferencesGroup()
-        appear_group.set_title("What Your Desktop Is Currently Using")
-        appear_group.set_description("Each setting controls a specific part of Ubuntu")
-
-        backup_btn = Gtk.Button(label="Save Profile")
-        backup_btn.set_tooltip_text("Save current look as a backup profile")
-        backup_btn.connect("clicked", self._on_quick_backup)
-        appear_group.set_header_suffix(backup_btn)
-        root.append(appear_group)
-
-        self.scheme_row = Adw.ComboRow()
-        self.scheme_row.set_title("Light / Dark Mode")
-        self.scheme_row.set_subtitle("Tells apps and websites whether to use light or dark backgrounds")
-        self._scheme_values = ["default", "prefer-dark", "prefer-light"]
-        self.scheme_row.set_model(Gtk.StringList.new(["Default", "Prefer Dark", "Prefer Light"]))
-        self._scheme_handler_id = self.scheme_row.connect("notify::selected", self._on_scheme_changed)
-        appear_group.add(self.scheme_row)
-
-        self.accent_row = Adw.ComboRow()
-        self.accent_row.set_title("Accent Color")
-        self.accent_row.set_subtitle("Highlight color for active buttons, toggles, and text selections")
-        self._accent_values = ["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate"]
-        self.accent_row.set_model(Gtk.StringList.new([c.title() for c in self._accent_values]))
-        self._accent_handler_id = self.accent_row.connect("notify::selected", self._on_accent_changed)
-        appear_group.add(self.accent_row)
-
-        self.active_gtk_row = Adw.ActionRow(title="App Windows Theme (GTK3)")
-        self.active_shell_row = Adw.ActionRow(title="Top Bar, Dock &amp; Menus (GNOME Shell)")
-        self.active_icon_row = Adw.ActionRow(title="Folders &amp; App Icons")
-        self.active_cursor_row = Adw.ActionRow(title="Mouse Pointer (Cursor)")
-        appear_group.add(self.active_gtk_row)
-        appear_group.add(self.active_shell_row)
-        appear_group.add(self.active_icon_row)
-        appear_group.add(self.active_cursor_row)
-
-        # Dual Restore group
-        restore_group = Adw.PreferencesGroup()
-        restore_group.set_title("Restore Defaults")
-        restore_group.set_description(
-            "Revert back to your own pre-existing customized look, or reset all the way to stock Ubuntu (Yaru)"
+        self.dock_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.dock_section.set_margin_top(6)
+        self.dock_section.append(
+            make_section_header("Ubuntu Dock", "Quick customization for the Ubuntu Dock panel")
         )
-        root.append(restore_group)
-
-        self.user_default_row = Adw.ActionRow(title="User Default (Your Customized Look)")
-        ud_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        ud_btns.set_valign(Gtk.Align.CENTER)
-        update_ud_btn = Gtk.Button(label="Update")
-        update_ud_btn.set_tooltip_text("Overwrite User Default with your current desktop setup")
-        update_ud_btn.connect("clicked", self._on_update_user_default)
-        ud_btns.append(update_ud_btn)
-        restore_ud_btn = Gtk.Button(label="Restore")
-        restore_ud_btn.add_css_class("suggested-action")
-        restore_ud_btn.connect("clicked", self._on_restore_user_default)
-        ud_btns.append(restore_ud_btn)
-        self.user_default_row.add_suffix(ud_btns)
-        restore_group.add(self.user_default_row)
-
-        sys_default_row = Adw.ActionRow(title="System Default (Stock Ubuntu Yaru)")
-        sys_default_row.set_subtitle("Restores Yaru GTK, Yaru Icons/Cursors, Ubuntu Sans fonts, and clears GTK4 overrides")
-        reset_sys_btn = Gtk.Button(label="Reset to Ubuntu")
-        reset_sys_btn.add_css_class("destructive-action")
-        reset_sys_btn.set_valign(Gtk.Align.CENTER)
-        reset_sys_btn.connect("clicked", self._on_confirm_reset_ubuntu)
-        sys_default_row.add_suffix(reset_sys_btn)
-        restore_group.add(sys_default_row)
-
-        # ------------------------------------------------------------------
-        # 3. Ubuntu Dock Controls (when dash-to-dock schema is present)
-        # ------------------------------------------------------------------
         self.dock_group = Adw.PreferencesGroup()
-        self.dock_group.set_title("Ubuntu Dock")
-        self.dock_group.set_description("Quick customization for the Ubuntu Dock panel")
-        root.append(self.dock_group)
+        self.dock_section.append(self.dock_group)
+        root.append(self.dock_section)
 
         if gsettings.is_ubuntu_dock_available():
             self.dock_pos_row = Adw.ComboRow(title="Dock Position on Screen")
@@ -231,19 +309,27 @@ class DashboardPage(Gtk.ScrolledWindow):
             self._dock_size_hid = self.dock_size_row.connect("notify::value", self._on_dock_size_changed)
             self.dock_group.add(self.dock_size_row)
         else:
-            self.dock_group.set_visible(False)
+            self.dock_section.set_visible(False)
 
         # ------------------------------------------------------------------
         # 4. Advanced Desktop Compatibility
         # ------------------------------------------------------------------
+        compat_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        compat_sec.append(
+            make_section_header(
+                "Advanced Desktop Compatibility",
+                "Optional fixes if modern Ubuntu apps, Snaps, or Flatpaks don't match your theme",
+            )
+        )
+        root.append(compat_sec)
+
         enhance_group = Adw.PreferencesGroup()
-        enhance_group.set_title("Advanced Desktop Compatibility")
-        enhance_group.set_description("Optional fixes if modern Ubuntu apps, Snaps, or Flatpaks don't match your theme")
-        root.append(enhance_group)
+        compat_sec.append(enhance_group)
 
         self.gtk4_row = Adw.ActionRow()
         self.gtk4_row.set_title("Modern Apps Override (GTK4 / Libadwaita)")
         self.gtk4_clear_btn = Gtk.Button(label="Reset to Default")
+        self.gtk4_clear_btn.add_css_class("gtm-btn-secondary")
         self.gtk4_clear_btn.set_valign(Gtk.Align.CENTER)
         self.gtk4_clear_btn.connect("clicked", self._on_clear_gtk4)
         self.gtk4_row.add_suffix(self.gtk4_clear_btn)
@@ -259,6 +345,7 @@ class DashboardPage(Gtk.ScrolledWindow):
         legacy_row.set_title("Legacy &amp; Snap App Symlinks (~/.themes &amp; ~/.icons)")
         legacy_row.set_subtitle("Links ~/.local/share themes and icons into ~/.themes and ~/.icons for older apps")
         legacy_btn = Gtk.Button(label="Sync Now")
+        legacy_btn.add_css_class("gtm-btn-secondary")
         legacy_btn.set_valign(Gtk.Align.CENTER)
         legacy_btn.connect("clicked", self._on_sync_legacy)
         legacy_row.add_suffix(legacy_btn)
@@ -267,18 +354,26 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.user_theme_ext_row = Adw.ActionRow()
         self.user_theme_ext_row.set_title("User Themes Extension (for Top Bar / Shell)")
         self.user_theme_ext_btn = Gtk.Button(label="Enable")
+        self.user_theme_ext_btn.add_css_class("gtm-btn-primary")
         self.user_theme_ext_btn.set_valign(Gtk.Align.CENTER)
         self.user_theme_ext_btn.connect("clicked", self._on_fix_user_theme_ext)
         self.user_theme_ext_row.add_suffix(self.user_theme_ext_btn)
         enhance_group.add(self.user_theme_ext_row)
 
         # ------------------------------------------------------------------
-        # 5. Where to Get Themes, Icons, Cursors & Fonts
+        # 5. Where to Download Themes, Icons, Cursors & Fonts
         # ------------------------------------------------------------------
+        sources_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        sources_sec.append(
+            make_section_header(
+                "Where to Download Assets",
+                "Download any archive from these sites, then drop it above to install",
+            )
+        )
+        root.append(sources_sec)
+
         sources_group = Adw.PreferencesGroup()
-        sources_group.set_title("Where to Download Themes, Icons, Cursors &amp; Fonts")
-        sources_group.set_description("Download any archive from these sites, then drop it above to install")
-        root.append(sources_group)
+        sources_sec.append(sources_group)
 
         sources = [
             ("GNOME-Look.org", "GTK themes, GNOME Shell themes, Icon packs, Cursors, and Wallpapers", "https://www.gnome-look.org"),
@@ -291,6 +386,7 @@ class DashboardPage(Gtk.ScrolledWindow):
             srow = Adw.ActionRow(title=title)
             srow.set_subtitle(desc)
             open_btn = Gtk.Button.new_from_icon_name("external-link-symbolic")
+            open_btn.add_css_class("gtm-btn-icon")
             open_btn.set_tooltip_text(f"Open {url}")
             open_btn.set_valign(Gtk.Align.CENTER)
             open_btn.connect("clicked", lambda _b, u=url: Gio.AppInfo.launch_default_for_uri(u, None))
@@ -299,40 +395,121 @@ class DashboardPage(Gtk.ScrolledWindow):
 
         self.refresh()
 
+    # ------------------------------------------------------------------
+    # Card Builders
+    # ------------------------------------------------------------------
+
+    def _build_accent_dropdown(self) -> Gtk.DropDown:
+        model = Gtk.StringList.new([c[0] for c in _ACCENT_COLORS])
+        factory = Gtk.SignalListItemFactory()
+
+        def _setup(_f, list_item: Gtk.ListItem) -> None:
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            box.set_valign(Gtk.Align.CENTER)
+            dot_wrap = Gtk.Box()
+            lbl = Gtk.Label()
+            lbl.set_xalign(0)
+            box.append(dot_wrap)
+            box.append(lbl)
+            list_item.set_child(box)
+
+        def _bind(_f, list_item: Gtk.ListItem) -> None:
+            str_obj = list_item.get_item()
+            if str_obj is None:
+                return
+            name = str_obj.get_string()
+            box = list_item.get_child()
+            dot_wrap = box.get_first_child()
+            lbl = dot_wrap.get_next_sibling()
+            while (child := dot_wrap.get_first_child()) is not None:
+                dot_wrap.remove(child)
+            dot_wrap.append(make_accent_dot(self._accent_hex.get(name, "#8b5cf6"), size=12))
+            lbl.set_text(name.title())
+
+        factory.connect("setup", _setup)
+        factory.connect("bind", _bind)
+        dd = Gtk.DropDown(model=model, factory=factory)
+        dd.set_list_factory(factory)
+        return dd
+
+    def _build_theme_summary_card(
+        self,
+        caption: str,
+        sub_text: str,
+        is_shell: bool,
+    ) -> tuple[Gtk.Button, Gtk.Label, Gtk.Box]:
+        btn = Gtk.Button()
+        btn.set_has_frame(False)
+        btn.add_css_class("gtm-card-compact")
+        btn.set_tooltip_text("Click to open Themes")
+        btn.connect("clicked", lambda *_: self.on_navigate("themes") if self.on_navigate else None)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        outer.set_hexpand(True)
+
+        top = Gtk.Label(label=caption)
+        top.set_xalign(0)
+        top.add_css_class("gtm-metric-label")
+        outer.append(top)
+
+        name_lbl = Gtk.Label(label="Default")
+        name_lbl.set_xalign(0)
+        name_lbl.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        name_lbl.add_css_class("gtm-metric-value")
+        outer.append(name_lbl)
+
+        bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bottom.set_margin_top(4)
+        sub_lbl = Gtk.Label(label=sub_text)
+        sub_lbl.set_xalign(0)
+        sub_lbl.set_valign(Gtk.Align.START)
+        sub_lbl.set_hexpand(True)
+        sub_lbl.add_css_class("gtm-card-sub")
+        bottom.append(sub_lbl)
+
+        swatch_box = Gtk.Box()
+        swatch_box.set_valign(Gtk.Align.END)
+        placeholder = previews.ThemePalette(
+            bg="#26262b",
+            header="#33303d",
+            accent="#8b5cf6" if is_shell else "#6272a4",
+            fg="#e4e4e7",
+            dots=("#e4e4e7", "#a78bfa", "#5eead4") if is_shell else ("#e4e4e7", "#9ca3af", "#6b7280"),
+        )
+        swatch_box.append(make_theme_swatch(placeholder, width=48, height=34, is_shell=is_shell))
+        bottom.append(swatch_box)
+
+        outer.append(bottom)
+        btn.set_child(outer)
+        return btn, name_lbl, swatch_box
+
+    # ------------------------------------------------------------------
+    # Refresh
+    # ------------------------------------------------------------------
+
     def refresh(self) -> None:
         scheme = gsettings.get_color_scheme()
         idx = self._scheme_values.index(scheme) if scheme in self._scheme_values else 0
-        self.scheme_row.handler_block(self._scheme_handler_id)
-        self.scheme_row.set_selected(idx)
-        self.scheme_row.handler_unblock(self._scheme_handler_id)
+        self.scheme_dd.handler_block(self._scheme_hid)
+        self.scheme_dd.set_selected(idx)
+        self.scheme_dd.handler_unblock(self._scheme_hid)
+        self.scheme_val_lbl.set_text(
+            "Dark Mode" if scheme == "prefer-dark" else ("Light Mode" if scheme == "prefer-light" else "System Default")
+        )
 
         accent = gsettings.get_accent_color()
         aidx = self._accent_values.index(accent) if accent in self._accent_values else 0
-        self.accent_row.handler_block(self._accent_handler_id)
-        self.accent_row.set_selected(aidx)
-        self.accent_row.handler_unblock(self._accent_handler_id)
+        self.accent_dd.handler_block(self._accent_hid)
+        self.accent_dd.set_selected(aidx)
+        self.accent_dd.handler_unblock(self._accent_hid)
+        self.accent_val_lbl.set_text((accent or "Blue").title())
 
-        self.active_gtk_row.set_subtitle(
-            esc(f"Current: {gsettings.get_gtk_theme() or 'Not set'} — Styles classic GTK3 windows, buttons, and menus")
-        )
-        self.active_shell_row.set_subtitle(
-            esc(f"Current: {gsettings.get_shell_theme() or 'Default'} — Styles the Ubuntu top bar, calendar, and overview")
-        )
-        self.active_icon_row.set_subtitle(
-            esc(f"Current: {gsettings.get_icon_theme() or 'Not set'} — Styles folder, file, and application icons")
-        )
-        self.active_cursor_row.set_subtitle(
-            esc(f"Current: {gsettings.get_cursor_theme() or 'Default'} ({gsettings.get_cursor_size()}px) — Styles your mouse pointer")
-        )
+        active_gtk = gsettings.get_gtk_theme() or "Default"
+        active_shell = gsettings.get_shell_theme() or "Default"
+        self.win_theme_lbl.set_text(active_gtk)
+        self.shell_theme_lbl.set_text(active_shell)
 
-        # User Default summary
-        ud = profiles.get_user_default_profile()
-        if ud:
-            self.user_default_row.set_subtitle(
-                esc(f"Saved: GTK '{ud.gtk_theme or '-'}', Shell '{ud.shell_theme or '-'}', Icons '{ud.icon_theme or '-'}'")
-            )
-        else:
-            self.user_default_row.set_subtitle("Not saved yet — click Update to save your current customized look")
+        self._refresh_swatches_async(active_gtk, active_shell)
 
         # Ubuntu Dock
         if gsettings.is_ubuntu_dock_available():
@@ -391,6 +568,53 @@ class DashboardPage(Gtk.ScrolledWindow):
             self.user_theme_ext_btn.set_label("Install")
             self.user_theme_ext_btn.set_visible(True)
 
+    def _refresh_swatches_async(self, gtk_name: str, shell_name: str) -> None:
+        self._swatch_gen += 1
+        gen = self._swatch_gen
+
+        def worker():
+            all_t = {t.name: t for t in scanner.scan_gtk_themes()}
+            w_pal = previews.extract_theme_palette(all_t[gtk_name], is_shell=False) if gtk_name in all_t else None
+            s_pal = previews.extract_theme_palette(all_t[shell_name], is_shell=True) if shell_name in all_t else None
+
+            def _apply():
+                if gen != self._swatch_gen:
+                    return False
+                if w_pal is not None:
+                    while (c := self.win_swatch_box.get_first_child()) is not None:
+                        self.win_swatch_box.remove(c)
+                    self.win_swatch_box.append(make_theme_swatch(w_pal, width=48, height=34, is_shell=False))
+                if s_pal is not None:
+                    while (c := self.shell_swatch_box.get_first_child()) is not None:
+                        self.shell_swatch_box.remove(c)
+                    self.shell_swatch_box.append(make_theme_swatch(s_pal, width=48, height=34, is_shell=True))
+                return False
+
+            GLib.idle_add(_apply)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    # ------------------------------------------------------------------
+    # Public Installer Hooks (reused by Sidebar '+', Fonts, Wallpapers)
+    # ------------------------------------------------------------------
+
+    def open_file_dialog(self) -> None:
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Select Theme Archive, Font, or Wallpaper")
+        dialog.open(self.get_parent_window(), None, self._on_file_picked)
+
+    def open_folder_dialog(self) -> None:
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Select Theme, Icon, Cursor, or Font Folder")
+        dialog.select_folder(self.get_parent_window(), None, self._on_folder_picked)
+
+    def trigger_install_path(self, path: Path) -> None:
+        if self._is_installing:
+            self.on_toast("An installation is already in progress.")
+            return
+        self.path_entry.set_text(str(path))
+        self._preview_and_confirm(path)
+
     # ------------------------------------------------------------------
     # Handlers
     # ------------------------------------------------------------------
@@ -398,6 +622,8 @@ class DashboardPage(Gtk.ScrolledWindow):
     def _set_busy(self, busy: bool) -> None:
         self._is_installing = busy
         self.install_btn.set_sensitive(not busy)
+        self.choose_file_btn.set_sensitive(not busy)
+        self.choose_dir_btn.set_sensitive(not busy)
         self.install_btn.set_label("Working..." if busy else "Preview & Install")
 
     def _on_quick_backup(self, _btn) -> None:
@@ -405,46 +631,8 @@ class DashboardPage(Gtk.ScrolledWindow):
         name = f"Backup {stamp}"
         prof = profiles.capture_current_profile(name)
         profiles.save_profile(prof)
-        self.on_toast(f"Saved '{name}' in the Profiles tab!")
+        self.on_toast(f"Saved '{name}' in Profiles!")
         self.on_refresh_all()
-
-    def _on_update_user_default(self, _btn) -> None:
-        profiles.ensure_user_default_profile(force=True)
-        self.on_toast("Updated 'User Default' with your current look.")
-        self.on_refresh_all()
-
-    def _on_restore_user_default(self, _btn) -> None:
-        try:
-            notes = profiles.restore_user_default()
-            self.on_toast(f"Restored User Default ({len(notes)} settings updated)")
-            self.on_refresh_all()
-        except Exception as exc:
-            self.on_toast(f"Restore failed: {exc}")
-
-    def _on_confirm_reset_ubuntu(self, _btn) -> None:
-        dialog = Adw.AlertDialog()
-        dialog.set_heading("Reset to Stock Ubuntu (Yaru)?")
-        dialog.set_body(
-            "This switches your GTK theme, Icons, Cursors, Fonts, Accent Color, and Wallpaper back to stock Ubuntu defaults "
-            "and clears ~/.config/gtk-4.0.\n\nYour 'User Default' snapshot and installed themes will remain untouched."
-        )
-        dialog.add_response("cancel", "Cancel")
-        dialog.add_response("reset", "Reset to Ubuntu")
-        dialog.set_response_appearance("reset", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
-        dialog.set_close_response("cancel")
-        dialog.connect("response", self._on_reset_ubuntu_response)
-        dialog.present(self.get_parent_window())
-
-    def _on_reset_ubuntu_response(self, _dialog, response: str) -> None:
-        if response != "reset":
-            return
-        try:
-            profiles.reset_to_ubuntu_default()
-            self.on_toast("Reset to stock Ubuntu (Yaru) system defaults.")
-            self.on_refresh_all()
-        except Exception as exc:
-            self.on_toast(f"Reset failed: {exc}")
 
     def _on_dock_pos_changed(self, row: Adw.ComboRow, _pspec) -> None:
         idx = row.get_selected()
@@ -481,6 +669,7 @@ class DashboardPage(Gtk.ScrolledWindow):
             self.on_toast(f"Sync failed: {exc}")
 
     def _on_drop_files(self, _target, value, _x, _y) -> bool:
+        self.drop_zone.remove_css_class("drag-over")
         if self._is_installing:
             self.on_toast("An installation is already in progress.")
             return False
@@ -489,34 +678,23 @@ class DashboardPage(Gtk.ScrolledWindow):
             if files:
                 path = files[0].get_path()
                 if path:
-                    self.path_entry.set_text(path)
-                    self._preview_and_confirm(Path(path))
+                    self.trigger_install_path(Path(path))
                     return True
         return False
-
-    def _on_browse_file(self, _btn) -> None:
-        dialog = Gtk.FileDialog()
-        dialog.set_title("Select Theme Archive, Font, or Wallpaper")
-        dialog.open(self.get_parent_window(), None, self._on_file_picked)
 
     def _on_file_picked(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
         try:
             gfile = dialog.open_finish(result)
             if gfile and gfile.get_path():
-                self.path_entry.set_text(gfile.get_path())
+                self.trigger_install_path(Path(gfile.get_path()))
         except Exception:
             pass
-
-    def _on_browse_folder(self, _btn) -> None:
-        dialog = Gtk.FileDialog()
-        dialog.set_title("Select Theme, Icon, Cursor, or Font Folder")
-        dialog.select_folder(self.get_parent_window(), None, self._on_folder_picked)
 
     def _on_folder_picked(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
         try:
             gfile = dialog.select_folder_finish(result)
             if gfile and gfile.get_path():
-                self.path_entry.set_text(gfile.get_path())
+                self.trigger_install_path(Path(gfile.get_path()))
         except Exception:
             pass
 
@@ -541,28 +719,28 @@ class DashboardPage(Gtk.ScrolledWindow):
             if asset.has_shell:
                 parts.append("Top Bar & Dock (GNOME Shell)")
             effect = ", ".join(parts) if parts else "App Windows"
-            action = f"Install to {loc}/themes/{asset.name}"
+            action = f"Copy permanently to {loc}/themes/{asset.name}"
             if auto_apply:
                 action += f"\n   Will change: {effect}"
             return f"• Theme '{asset.name}'\n   {action}"
 
         if asset.asset_type == AssetType.ICON_THEME:
-            action = f"Install to {loc}/icons/{asset.name}"
+            action = f"Copy permanently to {loc}/icons/{asset.name}"
             if auto_apply:
                 action += "\n   Will change: Folders & App Icons" + (" + Mouse Pointer" if asset.has_cursors else "")
             return f"• Icon Pack '{asset.name}'\n   {action}"
 
         if asset.asset_type == AssetType.CURSOR_THEME:
-            action = f"Install to {loc}/icons/{asset.name}"
+            action = f"Copy permanently to {loc}/icons/{asset.name}"
             if auto_apply:
                 action += "\n   Will change: Mouse Pointer"
             return f"• Cursor Pack '{asset.name}'\n   {action}"
 
         if asset.asset_type == AssetType.FONT:
-            return f"• Font '{asset.name}' ({asset.details})\n   Install to {loc}/fonts & refresh font cache"
+            return f"• Font '{asset.name}' ({asset.details})\n   Copy permanently to {loc}/fonts & refresh font cache"
 
         if asset.asset_type == AssetType.WALLPAPER:
-            action = "Copy to ~/.local/share/backgrounds"
+            action = "Copy permanently to ~/.local/share/backgrounds"
             if auto_apply:
                 action += "\n   Will change: Desktop Wallpaper (Light & Dark)"
             return f"• Wallpaper '{asset.name}'\n   {action}"
@@ -577,8 +755,8 @@ class DashboardPage(Gtk.ScrolledWindow):
     def _preview_and_confirm(self, path: Path) -> None:
         self._clear_pending_session()
         self._set_busy(True)
-        auto_apply = self.auto_apply_row.get_active()
-        system_wide = self.system_wide_row.get_active()
+        auto_apply = self.auto_apply_sw.get_active()
+        system_wide = self.system_wide_sw.get_active()
         self.on_toast(f"Inspecting {path.name}...")
 
         def inspect_worker():
@@ -590,7 +768,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                     GLib.idle_add(self._abort_busy, "No supported themes, icons, cursors, fonts, or wallpapers found.")
                     return
                 lines = [self._describe_effect(a, auto_apply, system_wide) for a in session.assets]
-                body = "\n\n".join(lines)
+                body = "\n\n".join(lines) + "\n\nOriginal downloads can be safely deleted after install."
                 GLib.idle_add(self._show_confirm_dialog, path, session, body, auto_apply, system_wide)
             except Exception as exc:
                 session.cleanup()
@@ -685,7 +863,7 @@ class DashboardPage(Gtk.ScrolledWindow):
                 if failures:
                     summary = f"Completed with errors: {'; '.join(failures)}"
                 else:
-                    summary = f"Installed {len(session.assets)} item(s)." + (" Applied!" if auto_apply else "")
+                    summary = f"Installed {len(session.assets)} item(s) permanently." + (" Applied!" if auto_apply else "")
                 GLib.idle_add(self._finish_install, summary)
             except Exception as exc:
                 GLib.idle_add(self._abort_busy, f"Install error: {exc}")
@@ -702,21 +880,27 @@ class DashboardPage(Gtk.ScrolledWindow):
         self.on_toast(summary)
         self.on_refresh_all()
 
-    def _on_scheme_changed(self, row: Adw.ComboRow, _pspec) -> None:
-        idx = row.get_selected()
+    def _on_scheme_changed(self, dd: Gtk.DropDown, _pspec) -> None:
+        idx = dd.get_selected()
         if 0 <= idx < len(self._scheme_values):
+            val = self._scheme_values[idx]
             try:
-                gsettings.set_color_scheme(self._scheme_values[idx])
-                self.on_toast(f"Light / Dark mode set to {self._scheme_values[idx]}")
+                gsettings.set_color_scheme(val)
+                self.scheme_val_lbl.set_text(
+                    "Dark Mode" if val == "prefer-dark" else ("Light Mode" if val == "prefer-light" else "System Default")
+                )
+                self.on_toast(f"Light / Dark mode set to {val}")
             except Exception as exc:
                 self.on_toast(f"Error: {exc}")
 
-    def _on_accent_changed(self, row: Adw.ComboRow, _pspec) -> None:
-        idx = row.get_selected()
+    def _on_accent_changed(self, dd: Gtk.DropDown, _pspec) -> None:
+        idx = dd.get_selected()
         if 0 <= idx < len(self._accent_values):
+            val = self._accent_values[idx]
             try:
-                gsettings.set_accent_color(self._accent_values[idx])
-                self.on_toast(f"Accent color set to {self._accent_values[idx]}")
+                gsettings.set_accent_color(val)
+                self.accent_val_lbl.set_text(val.title())
+                self.on_toast(f"Accent color set to {val}")
             except Exception as exc:
                 self.on_toast(f"Accent color not supported or failed: {exc}")
 
@@ -728,10 +912,7 @@ class DashboardPage(Gtk.ScrolledWindow):
     def _on_flatpak_toggled(self, row: Adw.SwitchRow, _pspec) -> None:
         want = row.get_active()
         try:
-            if want:
-                msg = installer.enable_flatpak_theming()
-            else:
-                msg = installer.disable_flatpak_theming()
+            msg = installer.enable_flatpak_theming() if want else installer.disable_flatpak_theming()
             self.on_toast(msg)
         except Exception as exc:
             self.flatpak_row.handler_block(self._flatpak_handler_id)

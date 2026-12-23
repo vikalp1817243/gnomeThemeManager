@@ -12,6 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .. import APP_ID, APP_NAME
+from .theme import apply_app_theme
 from .window import MainWindow
 
 
@@ -28,6 +29,8 @@ class GnomeThemeManagerApp(Adw.Application):
             repo_icons = Path(__file__).resolve().parents[2] / "data" / "icons"
             if repo_icons.is_dir():
                 Gtk.IconTheme.get_for_display(display).add_search_path(str(repo_icons))
+        # Apply saved UI theme (defaults to Obsidian on first launch)
+        apply_app_theme()
 
     def do_activate(self) -> None:
         win = self.props.active_window

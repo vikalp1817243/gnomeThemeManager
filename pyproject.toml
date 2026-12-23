@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gnome-theme-manager"
-version = "2026.0.200"
+version = "2026.2.100"
 description = "GNOME Theme Manager — All-in-one Ubuntu & GNOME Theme, Icon, Cursor, Font, Wallpaper, and Extension Manager"
 readme = "README.md"
 requires-python = ">=3.10"

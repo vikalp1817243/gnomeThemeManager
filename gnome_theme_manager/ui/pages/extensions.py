@@ -1,4 +1,4 @@
-"""GNOME Extensions suggestions and management page."""
+"""GNOME Extensions page with category filter pills and custom SVG icons."""
 
 from __future__ import annotations
 
@@ -13,6 +13,25 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from ...core import extensions
 from ..utils import esc
+from ..widgets import (
+    make_badge,
+    make_empty_card,
+    make_filter_pills,
+    make_page_header,
+    make_search_entry,
+    make_section_header,
+)
+
+_EXT_ICONS: dict[str, str] = {
+    "user-theme@gnome-shell-extensions.gcampax.github.com": "gtm-ext-sliders-symbolic",
+    "blur-my-shell@aunetx": "gtm-ext-blur-symbolic",
+    "dash-to-dock@micxgx.gmail.com": "gtm-ext-dock-symbolic",
+    "openbar@neuromorph": "gtm-ext-bar-symbolic",
+    "just-perfection-desktop@just-perfection": "gtm-overview-symbolic",
+    "rounded-window-corners@fxgn": "gtm-ext-corners-symbolic",
+    "burn-my-windows@schneegans.github.com": "gtm-ext-flame-symbolic",
+    "compiz-alike-magic-lamp-effect@hermes83.github.com": "gtm-ext-wave-symbolic",
+}
 
 
 class ExtensionsPage(Gtk.ScrolledWindow):
@@ -27,124 +46,249 @@ class ExtensionsPage(Gtk.ScrolledWindow):
         super().__init__()
         self.on_toast = on_toast
         self.on_refresh_all = on_refresh_all
-        self._suggested_rows: list[Gtk.Widget] = []
-        self._installed_rows: list[Gtk.Widget] = []
+        self._installed: dict[str, extensions.InstalledExtension] = {}
+        self._filter = "all"
+        self._query = ""
 
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
         clamp = Adw.Clamp()
-        clamp.set_maximum_size(860)
-        clamp.set_margin_top(20)
-        clamp.set_margin_bottom(32)
-        clamp.set_margin_start(18)
-        clamp.set_margin_end(18)
+        clamp.set_maximum_size(1020)
+        clamp.set_margin_top(26)
+        clamp.set_margin_bottom(36)
+        clamp.set_margin_start(28)
+        clamp.set_margin_end(28)
         self.set_child(clamp)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20)
         clamp.set_child(root)
 
-        self.suggested_group = Adw.PreferencesGroup()
-        self.suggested_group.set_title("Recommended Extensions for Ubuntu Theming")
-        self.suggested_group.set_description(
-            "Install or toggle popular extensions to unlock GNOME Shell themes, blur, docks, and animations."
+        search = make_search_entry("Search extensions...", self._on_search_changed)
+        root.append(
+            make_page_header(
+                "Extensions",
+                "Install or toggle extensions to customize GNOME Shell themes, blur, and docks",
+                right_widget=search,
+            )
         )
-        root.append(self.suggested_group)
 
-        self.installed_group = Adw.PreferencesGroup()
-        self.installed_group.set_title("All Installed Extensions")
-        root.append(self.installed_group)
+        pills, _set_active = make_filter_pills(
+            [
+                ("all", "All"),
+                ("Essential", "Essential"),
+                ("Visual Polish", "Visual Polish"),
+                ("Layout & Dock", "Layout & Dock"),
+                ("Effects", "Effects"),
+            ],
+            on_select=self._on_filter_changed,
+            initial="all",
+        )
+        root.append(pills)
+
+        # Curated extensions unified panel card
+        self.curated_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.curated_card.add_css_class("gtm-card")
+        note = Gtk.Label(label="Extensions modify interface layout, animations, and top bar appearance")
+        note.set_xalign(0)
+        note.add_css_class("gtm-card-sub")
+        note.set_margin_bottom(8)
+        self.curated_card.append(note)
+
+        self.curated_rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.curated_card.append(self.curated_rows_box)
+        root.append(self.curated_card)
+
+        # All Installed Extensions below the fold
+        self.installed_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.installed_sec.append(make_section_header("All Installed Extensions"))
+        self.installed_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.installed_card.add_css_class("gtm-card")
+        self.installed_rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.installed_card.append(self.installed_rows_box)
+        self.installed_sec.append(self.installed_card)
+        root.append(self.installed_sec)
 
         if not defer_refresh:
             self.refresh()
 
+    def _on_search_changed(self, text: str) -> None:
+        self._query = text.strip().lower()
+        self._render()
+
+    def _on_filter_changed(self, key: str) -> None:
+        self._filter = key
+        self._render()
+
     def refresh(self) -> None:
-        for r in self._suggested_rows:
-            self.suggested_group.remove(r)
-        self._suggested_rows.clear()
+        self._installed = extensions.list_installed_extensions()
+        self._render()
 
-        for r in self._installed_rows:
-            self.installed_group.remove(r)
-        self._installed_rows.clear()
+    def _render(self) -> None:
+        while (c := self.curated_rows_box.get_first_child()) is not None:
+            self.curated_rows_box.remove(c)
+        while (c := self.installed_rows_box.get_first_child()) is not None:
+            self.installed_rows_box.remove(c)
 
-        installed = extensions.list_installed_extensions()
+        curated_filtered = [
+            sug
+            for sug in extensions.CURATED_EXTENSIONS
+            if (self._filter == "all" or sug.category == self._filter)
+            and (
+                not self._query
+                or self._query in sug.name.lower()
+                or self._query in sug.description.lower()
+                or self._query in sug.category.lower()
+            )
+        ]
 
-        # Suggested extensions
-        for sug in extensions.CURATED_EXTENSIONS:
-            inst = installed.get(sug.uuid)
-            row = Adw.ActionRow()
-            row.set_title(f"{esc(sug.name)}  [{esc(sug.category)}]")
-            row.set_subtitle(esc(sug.description))
-
-            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            box.set_valign(Gtk.Align.CENTER)
-
-            if inst is not None:
-                if inst.enabled:
-                    prefs_btn = Gtk.Button.new_from_icon_name("emblem-system-symbolic")
-                    prefs_btn.set_tooltip_text("Extension Preferences")
-                    prefs_btn.connect("clicked", lambda _b, u=sug.uuid: self._open_prefs(u))
-                    box.append(prefs_btn)
-
-                sw = Gtk.Switch()
-                sw.set_active(inst.enabled)
-                sw.set_valign(Gtk.Align.CENTER)
-                hid = sw.connect("notify::active", self._on_toggle, sug.uuid)
-                sw._gtm_handler_id = hid
-                box.append(sw)
-            else:
-                install_btn = Gtk.Button(label="Install")
-                install_btn.add_css_class("suggested-action")
-                install_btn.connect("clicked", self._on_install_ego, sug)
-                box.append(install_btn)
-
-            web_btn = Gtk.Button.new_from_icon_name("external-link-symbolic")
-            web_btn.set_tooltip_text("Open on extensions.gnome.org")
-            web_btn.connect("clicked", lambda _b, url=sug.ego_url: self._open_url(url))
-            box.append(web_btn)
-
-            row.add_suffix(box)
-            self.suggested_group.add(row)
-            self._suggested_rows.append(row)
+        if not curated_filtered:
+            self.curated_rows_box.append(make_empty_card("No matching curated extensions"))
+        else:
+            for sug in curated_filtered:
+                inst = self._installed.get(sug.uuid)
+                row = self._build_curated_row(sug, inst)
+                self.curated_rows_box.append(row)
 
         # All installed extensions
-        if not installed:
-            empty = Adw.ActionRow(title="No GNOME Shell extensions detected")
-            empty.set_subtitle("Make sure gnome-extensions CLI is available.")
-            self.installed_group.add(empty)
-            self._installed_rows.append(empty)
+        inst_items = [
+            ext
+            for ext in sorted(self._installed.values(), key=lambda e: e.name.lower())
+            if not self._query or self._query in ext.name.lower() or self._query in ext.uuid.lower()
+        ]
+        if not inst_items:
+            msg = "No GNOME Shell extensions detected" if not self._installed else "No matching installed extensions"
+            self.installed_rows_box.append(make_empty_card(msg))
         else:
-            for ext in sorted(installed.values(), key=lambda e: e.name.lower()):
-                row = Adw.ActionRow()
-                row.set_title(esc(ext.name))
-                ver = f"v{ext.version} • " if ext.version else ""
-                row.set_subtitle(esc(f"{ver}{ext.uuid}"))
+            for idx, ext in enumerate(inst_items):
+                self.installed_rows_box.append(self._build_installed_row(ext, first=(idx == 0)))
 
-                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                box.set_valign(Gtk.Align.CENTER)
+    def _build_curated_row(
+        self,
+        sug: extensions.SuggestedExtension,
+        inst: extensions.InstalledExtension | None,
+    ) -> Gtk.Box:
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        wrap.add_css_class("gtm-row-sep")
 
-                if ext.enabled:
-                    prefs_btn = Gtk.Button.new_from_icon_name("emblem-system-symbolic")
-                    prefs_btn.set_tooltip_text("Extension Preferences")
-                    prefs_btn.connect("clicked", lambda _b, u=ext.uuid: self._open_prefs(u))
-                    box.append(prefs_btn)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        row.set_margin_top(13)
+        row.set_margin_bottom(13)
 
-                sw = Gtk.Switch()
-                sw.set_active(ext.enabled)
-                sw.set_valign(Gtk.Align.CENTER)
-                hid = sw.connect("notify::active", self._on_toggle, ext.uuid)
-                sw._gtm_handler_id = hid
-                box.append(sw)
+        icon = Gtk.Image.new_from_icon_name(_EXT_ICONS.get(sug.uuid, "gtm-extensions-symbolic"))
+        icon.set_pixel_size(22)
+        icon.set_valign(Gtk.Align.CENTER)
+        row.append(icon)
 
-                row.add_suffix(box)
-                self.installed_group.add(row)
-                self._installed_rows.append(row)
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        info.set_hexpand(True)
+        info.set_valign(Gtk.Align.CENTER)
+
+        title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        name_lbl = Gtk.Label(label=esc(sug.name))
+        name_lbl.set_use_markup(True)
+        name_lbl.set_xalign(0)
+        name_lbl.add_css_class("gtm-card-title")
+        title_row.append(name_lbl)
+        title_row.append(make_badge(sug.category, active=False))
+        info.append(title_row)
+
+        desc_lbl = Gtk.Label(label=esc(sug.description))
+        desc_lbl.set_use_markup(True)
+        desc_lbl.set_xalign(0)
+        desc_lbl.set_wrap(True)
+        desc_lbl.add_css_class("gtm-card-sub")
+        info.append(desc_lbl)
+        row.append(info)
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        controls.set_valign(Gtk.Align.CENTER)
+
+        if inst is not None:
+            if inst.enabled:
+                prefs_btn = Gtk.Button.new_from_icon_name("emblem-system-symbolic")
+                prefs_btn.add_css_class("gtm-btn-icon")
+                prefs_btn.set_tooltip_text("Extension Preferences")
+                prefs_btn.connect("clicked", lambda _b, u=sug.uuid: self._open_prefs(u))
+                controls.append(prefs_btn)
+
+            sw = Gtk.Switch()
+            sw.set_active(inst.enabled)
+            sw.set_valign(Gtk.Align.CENTER)
+            hid = sw.connect("notify::active", self._on_toggle, sug.uuid)
+            sw._gtm_handler_id = hid
+            controls.append(sw)
+        else:
+            install_btn = Gtk.Button(label="Install")
+            install_btn.add_css_class("gtm-btn-secondary")
+            install_btn.connect("clicked", self._on_install_ego, sug)
+            controls.append(install_btn)
+
+        web_btn = Gtk.Button.new_from_icon_name("external-link-symbolic")
+        web_btn.add_css_class("flat")
+        web_btn.add_css_class("gtm-btn-icon")
+        web_btn.set_tooltip_text("Open on extensions.gnome.org")
+        web_btn.connect("clicked", lambda _b, url=sug.ego_url: self._open_url(url))
+        controls.append(web_btn)
+
+        row.append(controls)
+        wrap.append(row)
+        return wrap
+
+    def _build_installed_row(self, ext: extensions.InstalledExtension, first: bool) -> Gtk.Box:
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        if not first:
+            wrap.add_css_class("gtm-row-sep")
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        row.set_margin_top(12)
+        row.set_margin_bottom(12)
+
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        info.set_hexpand(True)
+        info.set_valign(Gtk.Align.CENTER)
+
+        t_lbl = Gtk.Label(label=esc(ext.name))
+        t_lbl.set_use_markup(True)
+        t_lbl.set_xalign(0)
+        t_lbl.set_ellipsize(3)
+        t_lbl.add_css_class("gtm-card-title")
+        info.append(t_lbl)
+
+        ver = f"v{ext.version} • " if ext.version else ""
+        s_lbl = Gtk.Label(label=esc(f"{ver}{ext.uuid}"))
+        s_lbl.set_use_markup(True)
+        s_lbl.set_xalign(0)
+        s_lbl.set_ellipsize(3)
+        s_lbl.add_css_class("gtm-card-sub")
+        info.append(s_lbl)
+        row.append(info)
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        controls.set_valign(Gtk.Align.CENTER)
+
+        if ext.enabled:
+            prefs_btn = Gtk.Button.new_from_icon_name("emblem-system-symbolic")
+            prefs_btn.add_css_class("gtm-btn-icon")
+            prefs_btn.set_tooltip_text("Extension Preferences")
+            prefs_btn.connect("clicked", lambda _b, u=ext.uuid: self._open_prefs(u))
+            controls.append(prefs_btn)
+
+        sw = Gtk.Switch()
+        sw.set_active(ext.enabled)
+        sw.set_valign(Gtk.Align.CENTER)
+        hid = sw.connect("notify::active", self._on_toggle, ext.uuid)
+        sw._gtm_handler_id = hid
+        controls.append(sw)
+
+        row.append(controls)
+        wrap.append(row)
+        return wrap
 
     def _on_toggle(self, sw: Gtk.Switch, _pspec, uuid: str) -> None:
         want = sw.get_active()
         try:
             extensions.set_extension_enabled(uuid, want)
-            state = "Enabled" if want else "Disabled"
-            self.on_toast(f"{state} {uuid}")
+            self.on_toast(f"{'Enabled' if want else 'Disabled'} {uuid}")
             self.refresh()
         except Exception as exc:
             hid = getattr(sw, "_gtm_handler_id", None)

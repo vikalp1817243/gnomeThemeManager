@@ -1,17 +1,27 @@
-"""GTK & GNOME Shell Themes browser page."""
+"""GTK & GNOME Shell Themes browser page with filter pills and swatch cards."""
 
 from __future__ import annotations
 
+import threading
 from typing import Callable
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
-from ...core import gsettings, installer, scanner
+from ...core import gsettings, installer, previews, scanner
 from ..utils import esc
+from ..widgets import (
+    make_badge,
+    make_empty_card,
+    make_filter_pills,
+    make_page_header,
+    make_search_entry,
+    make_section_header,
+    make_theme_swatch,
+)
 
 
 class ThemesPage(Gtk.ScrolledWindow):
@@ -27,153 +37,321 @@ class ThemesPage(Gtk.ScrolledWindow):
         self.on_toast = on_toast
         self.on_refresh_all = on_refresh_all
         self._all_themes: list[scanner.InstalledTheme] = []
-        self._user_rows: list[Gtk.Widget] = []
-        self._sys_rows: list[Gtk.Widget] = []
+        self._palettes: dict[str, previews.ThemePalette] = {}
+        self._shell_palettes: dict[str, previews.ThemePalette] = {}
+        self._filter = "all"
+        self._query = ""
+        self._load_gen = 0
 
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
         clamp = Adw.Clamp()
-        clamp.set_maximum_size(860)
-        clamp.set_margin_top(20)
-        clamp.set_margin_bottom(32)
-        clamp.set_margin_start(18)
-        clamp.set_margin_end(18)
+        clamp.set_maximum_size(1020)
+        clamp.set_margin_top(26)
+        clamp.set_margin_bottom(36)
+        clamp.set_margin_start(28)
+        clamp.set_margin_end(28)
         self.set_child(clamp)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20)
         clamp.set_child(root)
 
-        # Currently Applied section
-        active_group = Adw.PreferencesGroup()
-        active_group.set_title("Currently Applied Themes")
-        root.append(active_group)
+        # Header + Search
+        search = make_search_entry("Search themes...", self._on_search_changed)
+        root.append(
+            make_page_header(
+                "Themes",
+                "Manage and apply desktop, shell, and window styles",
+                right_widget=search,
+            )
+        )
 
-        self.active_gtk_row = Adw.ActionRow(title="Classic App Windows (GTK3)")
-        self.active_shell_row = Adw.ActionRow(title="Top Bar &amp; Dock (GNOME Shell)")
-        self.active_gtk4_row = Adw.ActionRow(title="Modern Apps (GTK4 / Libadwaita)")
-        active_group.add(self.active_gtk_row)
-        active_group.add(self.active_shell_row)
-        active_group.add(self.active_gtk4_row)
+        # Filter pills
+        pills, _set_active = make_filter_pills(
+            [
+                ("all", "All"),
+                ("user", "User Installed"),
+                ("system", "System"),
+                ("gtk3", "GTK3"),
+                ("gtk4", "GTK4"),
+                ("shell", "Shell"),
+            ],
+            on_select=self._on_filter_changed,
+            initial="all",
+        )
+        root.append(pills)
 
-        # Search
-        self.search_entry = Gtk.SearchEntry()
-        self.search_entry.set_placeholder_text("Search installed themes...")
-        self.search_entry.connect("search-changed", lambda *_: self._render_list())
-        root.append(self.search_entry)
+        # Currently Applied panel
+        applied_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        applied_panel.add_css_class("gtm-card")
+        applied_lbl = Gtk.Label(label="Currently Applied")
+        applied_lbl.set_xalign(0)
+        applied_lbl.add_css_class("gtm-section-title")
+        applied_panel.append(applied_lbl)
 
-        # User-installed section
-        self.user_group = Adw.PreferencesGroup()
-        self.user_group.set_title("User-Installed Themes (~/.local/share/themes)")
-        self.user_group.set_description("Themes you added through this app or placed in your home folder.")
-        root.append(self.user_group)
+        self.applied_grid = Gtk.FlowBox()
+        self.applied_grid.add_css_class("gtm-flowbox")
+        self.applied_grid.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.applied_grid.set_homogeneous(True)
+        self.applied_grid.set_min_children_per_line(1)
+        self.applied_grid.set_max_children_per_line(3)
+        self.applied_grid.set_column_spacing(12)
+        self.applied_grid.set_row_spacing(10)
+        applied_panel.append(self.applied_grid)
+        root.append(applied_panel)
 
-        # System section
-        self.sys_group = Adw.PreferencesGroup()
-        self.sys_group.set_title("System / Built-in Themes (/usr/share/themes)")
-        self.sys_group.set_description("Default Ubuntu and system-wide themes.")
-        root.append(self.sys_group)
+        self.gtk3_val, self.gtk3_swatch = self._make_applied_slot("Classic Apps (GTK3)", False)
+        self.gtk4_val, self.gtk4_swatch = self._make_applied_slot("Modern Apps (GTK4)", False)
+        self.shell_val, self.shell_swatch = self._make_applied_slot("Top Bar & Dock", True)
+
+        # Installed Themes header + Open Folder
+        open_btn = Gtk.Button()
+        open_btn.add_css_class("flat")
+        open_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        open_box.append(Gtk.Image.new_from_icon_name("folder-symbolic"))
+        open_box.append(Gtk.Label(label="Open Folder"))
+        open_btn.set_child(open_box)
+        open_btn.set_tooltip_text("Open ~/.local/share/themes")
+        open_btn.connect("clicked", lambda *_: self._open_themes_folder())
+
+        self.count_lbl = Gtk.Label(label="0 themes")
+        self.count_lbl.set_xalign(0)
+        self.count_lbl.add_css_class("gtm-section-meta")
+
+        list_hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        list_hdr.append(make_section_header("Installed Themes", right_widget=open_btn))
+        list_hdr.append(self.count_lbl)
+        root.append(list_hdr)
+
+        # 2-column card grid
+        self.flow = Gtk.FlowBox()
+        self.flow.add_css_class("gtm-flowbox")
+        self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.flow.set_homogeneous(True)
+        self.flow.set_min_children_per_line(1)
+        self.flow.set_max_children_per_line(2)
+        self.flow.set_column_spacing(12)
+        self.flow.set_row_spacing(12)
+        root.append(self.flow)
 
         if not defer_refresh:
             self.refresh()
 
+    def _make_applied_slot(self, title: str, is_shell: bool) -> tuple[Gtk.Label, Gtk.Box]:
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        card.add_css_class("gtm-inner-card")
+
+        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        text_box.set_hexpand(True)
+        text_box.set_valign(Gtk.Align.CENTER)
+
+        t = Gtk.Label(label=title)
+        t.set_xalign(0)
+        t.add_css_class("gtm-card-title")
+        text_box.append(t)
+
+        val = Gtk.Label(label="Default")
+        val.set_xalign(0)
+        val.set_max_width_chars(18)
+        val.set_ellipsize(3)
+        val.add_css_class("gtm-card-sub")
+        text_box.append(val)
+        card.append(text_box)
+
+        swatch_box = Gtk.Box()
+        swatch_box.set_valign(Gtk.Align.CENTER)
+        card.append(swatch_box)
+
+        self.applied_grid.append(card)
+        return val, swatch_box
+
+    def _on_search_changed(self, text: str) -> None:
+        self._query = text.strip().lower()
+        self._render_list()
+
+    def _on_filter_changed(self, key: str) -> None:
+        self._filter = key
+        self._render_list()
+
     def refresh(self) -> None:
+        self._load_gen += 1
+        gen = self._load_gen
         self._all_themes = scanner.scan_gtk_themes()
         self._render_list()
 
-    def _clear_group(self, group: Adw.PreferencesGroup, rows: list[Gtk.Widget]) -> None:
-        for r in rows:
-            group.remove(r)
-        rows.clear()
+        themes_snap = list(self._all_themes)
+
+        def worker():
+            pals: dict[str, previews.ThemePalette] = {}
+            spals: dict[str, previews.ThemePalette] = {}
+            for t in themes_snap:
+                if gen != self._load_gen:
+                    return
+                pals[t.name] = previews.extract_theme_palette(t, is_shell=False)
+                if t.has_shell:
+                    spals[t.name] = previews.extract_theme_palette(t, is_shell=True)
+
+            def _apply():
+                if gen != self._load_gen:
+                    return False
+                self._palettes = pals
+                self._shell_palettes = spals
+                self._render_list()
+                return False
+
+            GLib.idle_add(_apply)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _palette_for(self, name: str, is_shell: bool = False) -> previews.ThemePalette:
+        if is_shell and name in self._shell_palettes:
+            return self._shell_palettes[name]
+        if name in self._palettes:
+            return self._palettes[name]
+        return previews.ThemePalette(
+            bg="#26262b",
+            header="#32303c",
+            accent="#8b5cf6" if is_shell else "#6272a4",
+            fg="#e4e4e7",
+            dots=("#e4e4e7", "#a78bfa", "#5eead4") if is_shell else ("#e4e4e7", "#9ca3af", "#6b7280"),
+        )
+
+    def _replace_swatch(self, box: Gtk.Box, pal: previews.ThemePalette, is_shell: bool = False) -> None:
+        while (c := box.get_first_child()) is not None:
+            box.remove(c)
+        box.append(make_theme_swatch(pal, width=48, height=34, is_shell=is_shell))
+
+    def _matches(self, theme: scanner.InstalledTheme) -> bool:
+        if self._query and self._query not in theme.name.lower():
+            return False
+        if self._filter == "user":
+            return theme.is_user
+        if self._filter == "system":
+            return not theme.is_user
+        if self._filter == "gtk3":
+            return theme.has_gtk3
+        if self._filter == "gtk4":
+            return theme.has_gtk4
+        if self._filter == "shell":
+            return theme.has_shell
+        return True
 
     def _render_list(self) -> None:
-        self._clear_group(self.user_group, self._user_rows)
-        self._clear_group(self.sys_group, self._sys_rows)
-
         active_gtk = gsettings.get_gtk_theme()
         active_shell = gsettings.get_shell_theme()
         active_gtk4 = installer.get_gtk4_override_theme()
 
-        self.active_gtk_row.set_subtitle(esc(active_gtk or "Not set"))
-        self.active_shell_row.set_subtitle(esc(active_shell or "Default"))
-        self.active_gtk4_row.set_subtitle(esc(active_gtk4 or "Default Libadwaita (none)"))
+        self.gtk3_val.set_text(active_gtk or "Not set")
+        self.gtk4_val.set_text(active_gtk4 or "Default Libadwaita (none)")
+        self.shell_val.set_text(active_shell or "Default")
 
-        query = self.search_entry.get_text().strip().lower()
-        filtered = [t for t in self._all_themes if not query or query in t.name.lower()]
+        self._replace_swatch(self.gtk3_swatch, self._palette_for(active_gtk or ""), is_shell=False)
+        self._replace_swatch(self.gtk4_swatch, self._palette_for(active_gtk4 or ""), is_shell=False)
+        self._replace_swatch(self.shell_swatch, self._palette_for(active_shell or "", is_shell=True), is_shell=True)
 
-        user_themes = [t for t in filtered if t.is_user]
-        sys_themes = [t for t in filtered if not t.is_user]
+        while (child := self.flow.get_first_child()) is not None:
+            self.flow.remove(child)
 
-        if not user_themes:
-            empty = Adw.ActionRow(title="No user-installed themes yet")
-            empty.set_subtitle("Add a theme on the Install tab and it will appear here.")
-            self.user_group.add(empty)
-            self._user_rows.append(empty)
-        else:
-            for theme in user_themes:
-                row = self._build_theme_row(theme, active_gtk, active_shell, active_gtk4)
-                self.user_group.add(row)
-                self._user_rows.append(row)
+        filtered = [t for t in self._all_themes if self._matches(t)]
+        # Keep active themes near the top for easy inspection when viewing all
+        self.count_lbl.set_text(f"{len(filtered)} theme" if len(filtered) == 1 else f"{len(filtered)} themes")
 
-        if not sys_themes:
-            empty = Adw.ActionRow(title="No matching system themes")
-            self.sys_group.add(empty)
-            self._sys_rows.append(empty)
-        else:
-            for theme in sys_themes:
-                row = self._build_theme_row(theme, active_gtk, active_shell, active_gtk4)
-                self.sys_group.add(row)
-                self._sys_rows.append(row)
+        if not filtered:
+            self.flow.append(
+                make_empty_card(
+                    "No matching themes",
+                    "Install a theme from Overview or clear the current filter.",
+                )
+            )
+            return
 
-    def _build_theme_row(
+        for theme in filtered:
+            card = self._build_theme_card(theme, active_gtk, active_shell, active_gtk4)
+            self.flow.append(card)
+
+    def _build_theme_card(
         self,
         theme: scanner.InstalledTheme,
         active_gtk: str,
         active_shell: str,
         active_gtk4: str | None,
-    ) -> Adw.ActionRow:
-        row = Adw.ActionRow()
-        row.set_title(esc(theme.name))
+    ) -> Gtk.Box:
+        is_gtk = theme.name == active_gtk
+        is_shell = theme.name == active_shell
+        is_gtk4 = theme.name == active_gtk4
+        is_any_active = is_gtk or is_shell or is_gtk4
+
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        card.add_css_class("gtm-theme-card")
+        if is_gtk or is_gtk4:
+            card.add_css_class("active")
+
+        pal = self._palette_for(theme.name, is_shell=theme.has_shell and not theme.has_gtk3)
+        swatch = make_theme_swatch(pal, width=54, height=44, is_shell=is_shell and not is_gtk)
+        card.append(swatch)
+
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        info.set_hexpand(True)
+        info.set_valign(Gtk.Align.CENTER)
+
+        title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        name_lbl = Gtk.Label(label=esc(theme.name))
+        name_lbl.set_use_markup(True)
+        name_lbl.set_xalign(0)
+        name_lbl.set_ellipsize(3)
+        name_lbl.add_css_class("gtm-card-title")
+        title_row.append(name_lbl)
+
+        if is_gtk or is_gtk4:
+            title_row.append(make_badge("Active", active=True))
+        elif is_shell:
+            title_row.append(make_badge("Shell", active=True))
+        info.append(title_row)
 
         parts = []
         if theme.has_gtk3:
-            parts.append("Classic Apps (GTK3)")
+            parts.append("GTK3")
         if theme.has_gtk4:
-            parts.append("Modern Apps (GTK4)")
+            parts.append("GTK4")
         if theme.has_shell:
-            parts.append("Top Bar (Shell)")
+            parts.append("Shell")
+        sub_txt = " • ".join(parts) if parts else "Theme"
+        if not theme.is_user:
+            sub_txt += " • System"
+        sub_lbl = Gtk.Label(label=sub_txt)
+        sub_lbl.set_xalign(0)
+        sub_lbl.add_css_class("gtm-card-sub")
+        info.append(sub_lbl)
+        card.append(info)
 
-        active_tags = []
-        if theme.name == active_gtk:
-            active_tags.append("Classic Apps")
-        if theme.name == active_shell:
-            active_tags.append("Top Bar")
-        if theme.name == active_gtk4:
-            active_tags.append("Modern Apps")
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        actions.set_valign(Gtk.Align.CENTER)
 
-        subtitle = " • ".join(parts) if parts else "Theme"
-        if active_tags:
-            subtitle += f"  [Active: {', '.join(active_tags)}]"
-        row.set_subtitle(esc(subtitle))
-
-        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        btn_box.set_valign(Gtk.Align.CENTER)
-
-        full_btn = Gtk.Button(label="Applied" if active_tags else "Apply")
-        if not active_tags:
-            full_btn.add_css_class("suggested-action")
-        full_btn.set_tooltip_text("Apply this theme to all supported parts")
-        full_btn.connect("clicked", lambda _b, t=theme: self._apply_full(t))
-        btn_box.append(full_btn)
+        if not (is_gtk or is_gtk4):
+            apply_btn = Gtk.Button(label="Apply")
+            apply_btn.add_css_class("gtm-btn-secondary")
+            apply_btn.set_tooltip_text("Apply this theme to all supported parts")
+            apply_btn.connect("clicked", lambda _b, t=theme: self._apply_full(t))
+            actions.append(apply_btn)
 
         menu_btn = Gtk.MenuButton()
         menu_btn.set_icon_name("view-more-symbolic")
+        menu_btn.add_css_class("flat")
+        menu_btn.add_css_class("gtm-btn-icon")
         menu_btn.set_tooltip_text("More options (apply individually or uninstall)")
+
         popover = Gtk.Popover()
         pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         pop_box.set_margin_top(6)
         pop_box.set_margin_bottom(6)
         pop_box.set_margin_start(6)
         pop_box.set_margin_end(6)
+
+        if is_gtk or is_gtk4:
+            b_all = Gtk.Button(label="Re-apply to All Supported Parts")
+            b_all.add_css_class("flat")
+            b_all.connect("clicked", lambda _b, t=theme, p=popover: (p.popdown(), self._apply_full(t)))
+            pop_box.append(b_all)
 
         if theme.has_gtk3 or not (theme.has_shell or theme.has_gtk4):
             b = Gtk.Button(label="Classic Apps (GTK3) Only")
@@ -200,12 +378,26 @@ class ThemesPage(Gtk.ScrolledWindow):
             b.connect("clicked", lambda _b, t=theme, p=popover: (p.popdown(), self._delete_theme(t)))
             pop_box.append(b)
 
+        for child_btn in list(self._iter_children(pop_box)):
+            if isinstance(child_btn, Gtk.Button) and isinstance(child_btn.get_child(), Gtk.Label):
+                child_btn.get_child().set_xalign(0)
+
         popover.set_child(pop_box)
         menu_btn.set_popover(popover)
-        btn_box.append(menu_btn)
+        actions.append(menu_btn)
 
-        row.add_suffix(btn_box)
-        return row
+        card.append(actions)
+        return card
+
+    def _iter_children(self, box: Gtk.Box):
+        c = box.get_first_child()
+        while c is not None:
+            yield c
+            c = c.get_next_sibling()
+
+    def _open_themes_folder(self) -> None:
+        installer.USER_THEMES_DIR.mkdir(parents=True, exist_ok=True)
+        Gio.AppInfo.launch_default_for_uri(installer.USER_THEMES_DIR.resolve().as_uri(), None)
 
     def _apply_gtk(self, theme: scanner.InstalledTheme) -> None:
         try:

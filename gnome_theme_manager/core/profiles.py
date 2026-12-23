@@ -16,6 +16,7 @@ from .installer import (
     clear_default_cursor_inherits,
     clear_gtk4_override,
     get_gtk4_override_theme,
+    persist_wallpaper_for_profile,
 )
 from .scanner import scan_gtk_themes, scan_icon_and_cursor_themes
 
@@ -58,6 +59,11 @@ def _profile_from_dict(data: dict) -> ThemeProfile:
 
 
 def capture_current_profile(name: str) -> ThemeProfile:
+    raw_wall = gsettings.get_wallpaper(dark=False)
+    try:
+        persisted_wall = persist_wallpaper_for_profile(raw_wall)
+    except Exception:
+        persisted_wall = raw_wall
     return ThemeProfile(
         name=name.strip() or "Untitled Profile",
         created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -73,12 +79,17 @@ def capture_current_profile(name: str) -> ThemeProfile:
         document_font=gsettings.get_document_font(),
         monospace_font=gsettings.get_monospace_font(),
         text_scaling=gsettings.get_text_scaling(),
-        wallpaper_uri=gsettings.get_wallpaper(dark=False),
+        wallpaper_uri=persisted_wall,
     )
 
 
 def save_profile(profile: ThemeProfile) -> Path:
     PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+    if profile.wallpaper_uri:
+        try:
+            profile.wallpaper_uri = persist_wallpaper_for_profile(profile.wallpaper_uri)
+        except Exception:
+            pass
     slug = _sanitize_name(profile.name)
     path = PROFILES_DIR / f"{slug}.json"
     path.write_text(json.dumps(asdict(profile), indent=2), encoding="utf-8")

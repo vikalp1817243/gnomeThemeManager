@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from urllib.parse import unquote, urlparse
+
 from .detector import AssetType, DetectedAsset, DetectionSession
 
 USER_THEMES_DIR = Path.home() / ".local" / "share" / "themes"
@@ -48,13 +50,101 @@ def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
+def _materialize_external_symlinks(root: Path) -> None:
+    """Replace symlinks that escape `root` into the user's home with real copies so deletes won't break assets."""
+    root_resolved = root.resolve()
+    home_resolved = Path.home().resolve()
+    for dirpath, dirnames, filenames in os.walk(root_resolved, followlinks=False):
+        current = Path(dirpath)
+        for entry_name in list(dirnames) + list(filenames):
+            entry = current / entry_name
+            if not entry.is_symlink():
+                continue
+            try:
+                target = entry.resolve()
+            except OSError:
+                continue
+            if not target.exists():
+                continue
+            # Keep internal relative symlinks (common in cursor/icon themes) and system targets intact
+            t_str = str(target)
+            if t_str.startswith(str(root_resolved) + os.sep) or target == root_resolved:
+                continue
+            if not t_str.startswith(str(home_resolved) + os.sep):
+                continue
+            try:
+                entry.unlink()
+                if target.is_dir():
+                    shutil.copytree(target, entry, symlinks=True)
+                else:
+                    shutil.copy2(target, entry)
+            except OSError:
+                continue
+
+
 def _copy_tree_replace(src: Path, dst: Path) -> None:
+    src_resolved = src.resolve()
+    dst_resolved = dst.resolve()
+    if src_resolved == dst_resolved:
+        return
+    if str(dst_resolved).startswith(str(src_resolved) + os.sep):
+        raise ValueError(f"Destination '{dst}' cannot be inside source '{src}'.")
     if dst.exists() or dst.is_symlink():
         if dst.is_symlink() or dst.is_file():
             dst.unlink()
         else:
             shutil.rmtree(dst)
     shutil.copytree(src, dst, symlinks=True)
+    _materialize_external_symlinks(dst)
+
+
+def _copy_file_safe(src: Path, dst: Path) -> Path:
+    """Copy a file to `dst`, avoiding SameFileError when src and dst resolve identically."""
+    if src.resolve() == dst.resolve():
+        return dst
+    _ensure_dir(dst.parent)
+    shutil.copy2(src, dst)
+    return dst
+
+
+def persist_wallpaper_for_profile(wallpaper_uri: str) -> str:
+    """Copy an external file:// wallpaper into ~/.local/share/backgrounds so snapshots survive deletions."""
+    if not wallpaper_uri:
+        return wallpaper_uri
+    parsed = urlparse(wallpaper_uri)
+    if parsed.scheme != "file":
+        return wallpaper_uri
+    src = Path(unquote(parsed.path))
+    if not src.is_file():
+        return wallpaper_uri
+    src_resolved = src.resolve()
+    safe_roots = [
+        USER_BACKGROUNDS_DIR.resolve(),
+        Path("/usr/share/backgrounds").resolve(),
+        Path("/usr/local/share/backgrounds").resolve(),
+    ]
+    if any(str(src_resolved).startswith(str(root) + os.sep) for root in safe_roots):
+        return wallpaper_uri
+
+    _ensure_dir(USER_BACKGROUNDS_DIR)
+    safe_filename = _validate_asset_name(src.name)
+    dst = USER_BACKGROUNDS_DIR / safe_filename
+    if dst.exists():
+        # Avoid silently clobbering a different wallpaper with the same filename
+        try:
+            if dst.stat().st_size == src.stat().st_size and dst.read_bytes() == src.read_bytes():
+                return dst.resolve().as_uri()
+        except OSError:
+            pass
+        stem = dst.stem
+        suffix = dst.suffix
+        counter = 1
+        while (USER_BACKGROUNDS_DIR / f"{stem}-{counter}{suffix}").exists():
+            counter += 1
+        dst = USER_BACKGROUNDS_DIR / f"{stem}-{counter}{suffix}"
+
+    shutil.copy2(src_resolved, dst)
+    return dst.resolve().as_uri()
 
 
 def _run_pkexec_copy(src: Path, dst: Path) -> None:
@@ -143,7 +233,7 @@ def install_detected_asset(
             else:
                 _ensure_dir(dst_dir)
                 for f in asset.extra_files:
-                    shutil.copy2(f, dst_dir / f.name)
+                    _copy_file_safe(f, dst_dir / f.name)
                 _update_font_cache()
             return InstallResult(
                 asset_name=safe_name,
@@ -157,7 +247,7 @@ def install_detected_asset(
             _ensure_dir(USER_BACKGROUNDS_DIR)
             safe_filename = _validate_asset_name(asset.source_path.name)
             dst = USER_BACKGROUNDS_DIR / safe_filename
-            shutil.copy2(asset.source_path, dst)
+            _copy_file_safe(asset.source_path, dst)
             return InstallResult(
                 asset_name=safe_name,
                 asset_type=asset.asset_type,
