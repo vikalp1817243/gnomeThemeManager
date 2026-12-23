@@ -1,6 +1,6 @@
 # GNOME Theme Manager
 
-**Version:** `2026.2.100` | **License:** [MIT](LICENSE) | [Installation Guide](#installation-guide)
+**Version:** `2026.2.200` | **License:** [MIT](LICENSE) | [Installation Guide](#installation-guide)
 
 > **Note:** This is a **vibe-coded** app built iteratively with AI assistance and tested on Ubuntu 26.04.1 LTS.
 
@@ -105,7 +105,7 @@ Verify installation:
 
 ```bash
 gtm --version
-# GNOME Theme Manager 2026.2.100
+# GNOME Theme Manager 2026.2.200
 ```
 
 ### Upgrading

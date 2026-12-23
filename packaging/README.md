@@ -17,4 +17,4 @@ python3 scripts/build_release.py
 ```
 
 Outputs are placed in `dist/` with SHA-256 checksums in `dist/SHA256SUMS.txt`.
-Tagging a commit as `v<version>` (e.g. `v2026.2.100`) triggers `.github/workflows/release.yml` to test, build, verify standalone installation, and publish a GitHub Release automatically.
+Tagging a commit as `v<version>` (e.g. `v2026.2.200`) triggers `.github/workflows/release.yml` to test, build, verify standalone installation, and publish a GitHub Release automatically.
