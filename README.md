@@ -1,10 +1,10 @@
 # GNOME Theme Manager
 
-**Version:** `2026.2.100` | **License:** [MIT](LICENSE)
+**Version:** `2026.2.100` | **License:** [MIT](LICENSE) | [Installation Guide](#installation-guide)
 
 An all-in-one **GTK4 + Libadwaita** desktop app and one-command CLI (`gtm` / `gnome-theme-manager`) for **Ubuntu and GNOME** desktops. Drop any downloaded theme archive, icon pack, cursor pack, font, or wallpaper in one place—without manually creating `~/.themes`, `~/.icons`, or symlinking `~/.config/gtk-4.0`.
 
-![GNOME Theme Manager — Install Tab](assets/install-tab.png)
+![GNOME Theme Manager — Overview & Installer](assets/overview-tab.png)
 
 ---
 
@@ -39,7 +39,7 @@ An all-in-one **GTK4 + Libadwaita** desktop app and one-command CLI (`gtm` / `gn
   - **System Default (Stock Ubuntu Yaru)**: One-click reset back to stock Ubuntu Yaru (or upstream GNOME defaults if Yaru isn't installed) without deleting your saved **User Default** or downloaded themes.
 - **Curated GNOME Extensions**: Recommended theming extensions (*User Themes*, *Blur my Shell*, *Dash to Dock*, *Open Bar*, *Just Perfection*, *Rounded Window Corners Reborn*, *Burn My Windows*, *Compiz Alike Magic Lamp Effect*) with one-click install from `extensions.gnome.org`, live enable/disable switches (auto-reverted on error), and extension preferences launcher.
 - **Desktop Profiles**: Save timestamped backups or named snapshots, switch, export, and import complete setups (GTK, Shell, Libadwaita, Icons, Cursors, Fonts, Color Scheme, Accent Color, Wallpaper) as JSON.
-- **Responsive Libadwaita UI**: Adapts to narrow windows with an `Adw.Breakpoint` that reveals the bottom `ViewSwitcherBar` and collapses the header bar title cleanly.
+- **Obsidian UI & Collapsible Icon Rail**: Ships with a custom **Obsidian** dark theme by default (switchable live to **Dark**, **Light**, or **System** in **Profiles → App Appearance**). The sidebar starts as a compact icon rail in windowed mode, auto-expands when maximized/fullscreen, and toggles anytime by clicking the app icon or menu button.
 
 ---
 
@@ -114,62 +114,57 @@ You can run directly from the repository folder (use system `/usr/bin/python3` s
 
 Open **GNOME Theme Manager** from your App Grid or run `gnome-theme-manager` in a terminal.
 
-### 1. **Install** Tab
-- **Install a Theme, Icon Pack, Cursor, Font, or Wallpaper**:
-  1. Download an archive or asset from one of the links under **Where to Download Themes, Icons, Cursors & Fonts** (*GNOME-Look.org*, *Pling*, *Google Fonts*, *Nerd Fonts*, *GNOME Extensions*).
-  2. Drag & drop the downloaded file/folder onto the drop zone, or use **Browse File** / **Browse Folder** / paste the path and click **Preview & Install**.
-  3. Review the preview dialog showing **where** each item will be installed and **which parts of GNOME/Ubuntu** will change, then click **Install & Apply** (or disable **Apply Automatically After Install** to only add it to your library).
-  4. Toggle **Install for All Users (`/usr/share`)** if you want a system-wide installation (prompts via `pkexec`).
-- **What Your Desktop Is Currently Using**:
-  - Change **Light / Dark Mode** (`default`, `prefer-dark`, `prefer-light`) and **Accent Color**.
-  - Inspect active GTK3, Shell, Icon, and Cursor themes at a glance.
-  - Click **Save Profile** to save a timestamped backup snapshot (`Backup YYYY-MM-DD HH-MM-SS`).
-- **Restore Defaults**:
-  - Click **Restore** on **User Default** to return to your pre-existing customized setup, or **Update** to save your current look as the new User Default.
-  - Click **Reset to Ubuntu** to return to stock Ubuntu Yaru (or GNOME defaults).
-- **Ubuntu Dock & Advanced Compatibility**:
-  - Change Dock Position, Full-Length Panel Mode, Auto-Hide, and Icon Size (automatically hidden when `dash-to-dock` is unavailable).
-  - Toggle **Allow Flatpak Apps to Use Custom Themes**.
-  - Click **Sync Now** to symlink user themes/icons into `~/.themes` and `~/.icons`.
-  - Enable or install the **User Themes Extension** directly if needed for GNOME Shell theming.
+### 1. **Overview & Installer**
+- **Current Desktop Setup**: Switch **Light / Dark Mode** (`default`, `prefer-dark`, `prefer-light`) and **Accent Color**, inspect active **Window** and **Shell & Dock** mini-swatches, or click **Save Current Profile** for a timestamped backup.
+- **Install Components**:
+  1. Download an archive or asset from one of the links under **Where to Download Assets** (*GNOME-Look.org*, *Pling*, *Google Fonts*, *Nerd Fonts*, *GNOME Extensions*).
+  2. Drag & drop the downloaded file/folder onto the drop zone, click **Choose File...** / **Choose Folder...**, or expand **Or paste a local archive / folder path**.
+  3. Review the preview dialog showing **where** each item will be permanently copied and **which parts of GNOME/Ubuntu** will change, then click **Install & Apply** (or toggle off **Apply automatically after install**). Original downloads can be safely deleted afterward.
+  4. Toggle **Install for all users (requires admin)** for a system-wide `/usr/share` installation (prompts via `pkexec`).
+- **Ubuntu Dock & Advanced Compatibility** *(below the fold)*:
+  - Adjust Dock Position, Full-Length Panel Mode, Auto-Hide, and Icon Size (automatically hidden when `dash-to-dock` is unavailable).
+  - Reset **GTK4 / Libadwaita** overrides, toggle **Allow Flatpak Apps to Use Custom Themes**, sync legacy `~/.themes` / `~/.icons` symlinks, or install/enable **User Themes**.
 
-### 2. **Themes** Tab
-- Displays **Currently Applied Themes** (GTK3, GNOME Shell, GTK4/Libadwaita) at the top.
-- Search installed themes and browse **User-Installed** vs. **System / Built-in** sections separately.
-- Click **Apply** to apply a theme across all parts it supports, or open **`⋯`** to apply individually to:
-  - *Classic Apps (GTK3) Only*
-  - *Top Bar & Dock (Shell) Only*
-  - *Modern Apps (GTK4/Libadwaita) Only*
-  - *Uninstall Theme* (prompts for confirmation; clears active GTK4 override and dangling legacy symlinks)
+### 2. **Themes**
+- Filter by **All**, **User Installed**, **System**, **GTK3**, **GTK4**, or **Shell**, search by name, and open `~/.local/share/themes` directly with **Open Folder**.
+- Displays **Currently Applied** (GTK3, GTK4/Libadwaita, GNOME Shell) with live color swatches extracted from each theme.
+- Click **Apply** to apply across all supported parts, or open **`⋮`** to apply individually to GTK3, Shell, GTK4/Libadwaita, or **Uninstall Theme** (prompts for confirmation and cleans up active overrides/symlinks).
 
 ![Themes Tab](assets/themes-tab.png)
 
-### 3. **Icons & Cursors** Tab
-- Displays active Icon Theme, Cursor Theme, and **Cursor Size (px)** (16px–96px).
-- Shows folder icon previews next to each icon pack, separated into **User-Installed** and **System / Built-in** sections.
-- Prompts for confirmation before uninstalling user icon or cursor packs; clears `~/.icons/default/index.theme` if it was managed by GTM and pointed at the removed cursor pack.
+### 3. **Icons & Cursors**
+- Filter by **All**, **Icon Themes**, **Cursors**, **User Installed**, or **System**.
+- Shows a 4-icon preview strip for the active icon pack alongside a live **Xcursor** pointer preview and **Size (px)** slider (16px–96px).
+- Prompts for confirmation before uninstalling user icon or cursor packs; cleans up GTM-managed `~/.icons/default/index.theme` entries automatically.
 
 ![Icons & Cursors Tab](assets/icons-cursors-tab.png)
 
-### 4. **Fonts & Walls** Tab
-- Configure **Interface Font**, **Document Font**, **Monospace Font**, and **Text Scaling Factor** (0.75–2.00).
-- Manage/remove custom user font packs in `~/.local/share/fonts` (runs `fc-cache -f` automatically).
-- Preview and apply **User-Installed** (`~/.local/share/backgrounds`) vs. **System** (`/usr/share/backgrounds`) wallpapers to both light and dark modes.
+### 4. **Fonts & Typography**
+- Filter by **All**, **System Fonts**, **User Installed**, **Monospace**, or **Variable Fonts**.
+- Configure **Interface Font**, **Document Font**, and **Monospace Font** via `Gtk.FontDialog` with live `Aa Bb Cc 123` previews, and adjust **Text Scaling Factor** (0.75–2.00).
+- Click **+ Install Font** to add `.ttf`/`.otf`/archives, inspect user font pack metadata (`fc-query`), or browse installed system font families.
 
-![Fonts & Walls Tab](assets/fonts-walls-tab.png)
+![Fonts & Typography Tab](assets/fonts-tab.png)
 
-### 5. **Extensions** Tab
-- Install curated theming extensions directly from `extensions.gnome.org` (with GNOME Shell version detection and a 50 MiB download safety limit).
-- Toggle any installed extension on/off (automatically reverts the switch if `gnome-extensions` fails).
-- Click the gear icon on enabled extensions to open their preferences window, or the external-link icon to view them on `extensions.gnome.org`.
+### 5. **Wallpapers**
+- Filter by **All**, **User Installed**, or **System**, search by name, and click **+ Add** to copy wallpapers permanently into `~/.local/share/backgrounds`.
+- Displays the **Currently Applied** wallpaper banner at the top and a 3-column photo grid separated into **User-Installed** and **System / Built-in** sections. Click any tile to apply; click **`×`** on user wallpapers to remove.
+
+![Wallpapers Tab](assets/wallpapers-tab.png)
+
+### 6. **Extensions**
+- Filter curated extensions by **All**, **Essential**, **Visual Polish**, **Layout & Dock**, or **Effects**.
+- Install recommended theming extensions directly from `extensions.gnome.org` (with GNOME Shell version detection and a 50 MiB download safety limit), toggle any installed extension on/off, or open extension preferences.
 
 ![Extensions Tab](assets/extensions-tab.png)
 
-### 6. **Profiles** Tab
-- Restore **User Default** or **System Default (Stock Ubuntu Yaru)**.
-- Save named snapshots of your full setup, apply saved profiles (missing themes/wallpapers are skipped safely with status notes), or export/import profiles as `.json`.
+### 7. **Profiles & Snapshots**
+- Restore **User Default** (auto-captured on first launch) or **System Default (Stock Ubuntu Yaru)**.
+- Click **+ Save Snapshot** or **Import (.json)** to store/load full setups (external wallpapers are copied into `~/.local/share/backgrounds` so snapshots survive deleted downloads).
+- View the snapshot storage path (`~/.config/gnome-theme-manager/profiles`) and open it directly via **Open Folder**.
+- Switch the app's own **Interface Theme** between **Obsidian** (default), **Dark**, **Light**, and **System**.
 
-![Profiles Tab](assets/profiles-tab.png)
+![Profiles & Snapshots Tab](assets/profiles-tab.png)
 
 ---
 
@@ -272,6 +267,7 @@ gtm sync-legacy
 | **User Fonts** | `~/.local/share/fonts` |
 | **User Wallpapers** | `~/.local/share/backgrounds` |
 | **Saved Profiles & User Default** | `~/.config/gnome-theme-manager/profiles/` |
+| **App Appearance & UI Settings** | `~/.config/gnome-theme-manager/settings.json` |
 | **System Themes / Icons / Fonts** | `/usr/share/themes`, `/usr/share/icons`, `/usr/local/share/fonts` |
 
 ---
