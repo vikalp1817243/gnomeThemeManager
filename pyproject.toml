@@ -16,3 +16,8 @@ gtm = "gnome_theme_manager.main:main"
 
 [tool.setuptools.packages.find]
 include = ["gnome_theme_manager*"]
+
+[tool.setuptools.data-files]
+"share/applications" = ["data/io.github.gnome_theme_manager.desktop"]
+"share/icons/hicolor/scalable/apps" = ["data/icons/hicolor/scalable/apps/io.github.gnome_theme_manager.svg"]
+"share/icons/hicolor/scalable/actions" = ["data/icons/hicolor/scalable/actions/*.svg"]

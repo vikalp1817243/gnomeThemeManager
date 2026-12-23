@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -26,9 +27,24 @@ class GnomeThemeManagerApp(Adw.Application):
         Adw.Application.do_startup(self)
         display = Gdk.Display.get_default()
         if display is not None:
-            repo_icons = Path(__file__).resolve().parents[2] / "data" / "icons"
-            if repo_icons.is_dir():
-                Gtk.IconTheme.get_for_display(display).add_search_path(str(repo_icons))
+            icon_theme = Gtk.IconTheme.get_for_display(display)
+            candidates = [
+                # Repository / source checkout (dev mode)
+                Path(__file__).resolve().parents[2] / "data" / "icons",
+                # Custom prefix launcher (set by install.sh without overriding XDG_DATA_HOME)
+                *(
+                    [Path(os.environ["GTM_ICONS_DIR"])]
+                    if os.environ.get("GTM_ICONS_DIR")
+                    else []
+                ),
+                # Standard XDG user data dir
+                Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "icons",
+                # Prefix-installed data (pip / .deb / custom prefix)
+                Path(sys.prefix) / "share" / "icons",
+            ]
+            for icon_dir in candidates:
+                if icon_dir.is_dir():
+                    icon_theme.add_search_path(str(icon_dir))
         # Apply saved UI theme (defaults to Obsidian on first launch)
         apply_app_theme()
 

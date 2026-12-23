@@ -1,0 +1,43 @@
+# Starter Flatpak manifest for GNOME Theme Manager.
+# Note: flatpak-builder is required to build this manifest, and because this app
+# manages host GNOME themes, dconf/gsettings, extensions, and ~/.config/gtk-4.0,
+# it requires broad host permissions (see packaging/README.md).
+app-id: io.github.gnome_theme_manager
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+command: gnome-theme-manager
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --share=network
+  - --device=dri
+  - --filesystem=host
+  - --talk-name=ca.desrt.dconf
+  - --talk-name=org.gnome.Shell.Extensions
+  - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --env=DCONF_USER_CONFIG_DIR=.config/dconf
+
+modules:
+  - name: gnome-theme-manager
+    buildsystem: simple
+    build-commands:
+      - install -d /app/lib/gnome-theme-manager /app/bin /app/share/applications /app/share/icons/hicolor/scalable/apps /app/share/icons/hicolor/scalable/actions
+      - cp -r gnome_theme_manager /app/lib/gnome-theme-manager/
+      - |
+        cat > /app/bin/gnome-theme-manager <<'EOF'
+        #!/bin/sh
+        export PYTHONPATH="/app/lib/gnome-theme-manager${PYTHONPATH:+:$PYTHONPATH}"
+        exec python3 -m gnome_theme_manager.main "$@"
+        EOF
+      - chmod 755 /app/bin/gnome-theme-manager
+      - ln -s gnome-theme-manager /app/bin/gtm
+      - install -m 644 data/io.github.gnome_theme_manager.desktop /app/share/applications/
+      - install -m 644 data/icons/hicolor/scalable/apps/io.github.gnome_theme_manager.svg /app/share/icons/hicolor/scalable/apps/
+      - install -m 644 data/icons/hicolor/scalable/actions/gtm-*.svg /app/share/icons/hicolor/scalable/actions/
+    sources:
+      - type: dir
+        path: ../..

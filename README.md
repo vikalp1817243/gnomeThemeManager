@@ -2,6 +2,8 @@
 
 **Version:** `2026.2.100` | **License:** [MIT](LICENSE) | [Installation Guide](#installation-guide)
 
+> **Note:** This is a **vibe-coded** app built iteratively with AI assistance and tested on Ubuntu 26.04.1 LTS.
+
 An all-in-one **GTK4 + Libadwaita** desktop app and one-command CLI (`gtm` / `gnome-theme-manager`) for **Ubuntu and GNOME** desktops. Drop any downloaded theme archive, icon pack, cursor pack, font, or wallpaper in one place—without manually creating `~/.themes`, `~/.icons`, or symlinking `~/.config/gtk-4.0`.
 
 ![GNOME Theme Manager — Overview & Installer](assets/overview-tab.png)
@@ -64,27 +66,33 @@ No `pip` or third-party Python packages are required.
 
 ## Installation Guide
 
-### 1. Clone or Download the Repository
+### Option A — Debian / Ubuntu Package (`.deb`)
+
+Download `gnome-theme-manager_<version>_all.deb` from GitHub Releases (or build it locally with `python3 scripts/build_release.py`) and install:
+
+```bash
+sudo apt install ./gnome-theme-manager_*.deb
+```
+
+### Option B — Standalone User Install (`install.sh`, No Root Needed)
+
+Clone the repository or extract a release tarball (`gnome-theme-manager-<version>.tar.gz`), then run:
 
 ```bash
 git clone https://github.com/vikalp1817243/gnomeThemeManager.git
 cd gnomeThemeManager
-```
-
-### 2. Run the Installer
-
-```bash
 chmod +x install.sh
 ./install.sh
 ```
 
 What `./install.sh` does:
-1. Creates launcher scripts `~/.local/bin/gnome-theme-manager` and `~/.local/bin/gtm` pointing at `/usr/bin/python3` and this repository.
-2. Installs the desktop entry (`~/.local/share/applications/io.github.gnome_theme_manager.desktop`) and app icon (scalable SVG + generated 128×128 PNG under `~/.local/share/icons/hicolor/`) so **GNOME Theme Manager** appears in your App Grid and Dock.
-3. Updates the desktop database and GTK icon cache.
-4. Automatically captures your current desktop setup as **User Default** (if not already saved).
+1. Validates required system packages (`python3`, `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`, `gir1.2-gdkpixbuf-2.0`).
+2. Copies the Python package into a **self-contained user-owned directory** (`~/.local/share/gnome-theme-manager/app/`), completely independent of the git clone — you can safely move or delete the cloned folder afterward.
+3. Installs the app icon (scalable SVG + generated 128×128 PNG), all 16 bundled symbolic action SVGs, and the `.desktop` entry under `~/.local/share/`.
+4. Creates launchers `~/.local/bin/gnome-theme-manager` and `~/.local/bin/gtm` pointing only at the installed copy, saves a copy of `uninstall.sh` inside `~/.local/share/gnome-theme-manager/uninstall.sh`, verifies `gtm --version`, and rolls back automatically on failure.
+5. Refreshes desktop and icon caches (when tools are installed) and auto-captures **User Default** if an active D-Bus/`gsettings` session is present.
 
-### 3. Add `~/.local/bin` to Your `PATH` (If Needed)
+### Add `~/.local/bin` to Your `PATH` (If Needed)
 
 If running `gtm` in a new terminal says `command not found`, add `~/.local/bin` to your shell config (`~/.bashrc` or `~/.zshrc`):
 
@@ -99,6 +107,33 @@ Verify installation:
 gtm --version
 # GNOME Theme Manager 2026.2.100
 ```
+
+### Upgrading
+
+- **From GitHub Releases:**
+  ```bash
+  ./install.sh --from-github
+  ```
+  (Downloads the latest release tarball, verifies `SHA256SUMS.txt` when present, swaps cleanly, removes stale files from older versions, and rolls back on failure.)
+- **From a local clone or extracted tarball:**
+  ```bash
+  git pull
+  ./install.sh
+  ```
+- **If installed via `.deb`:**
+  ```bash
+  sudo apt install ./gnome-theme-manager_<new-version>_all.deb
+  ```
+
+### Building Release Artifacts
+
+Build the standalone `.tar.gz`, Ubuntu/Debian `.deb`, optional `.whl`, and `SHA256SUMS.txt` into `dist/`:
+
+```bash
+python3 scripts/build_release.py
+```
+
+See [packaging/README.md](packaging/README.md) for distribution options, including the starter Flatpak manifest and AppImage trade-offs.
 
 ### Running Without Installing
 
@@ -308,14 +343,19 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture details, coding guidelin
 
 ## Uninstall
 
-To remove the launchers, desktop entry, and app icon (without deleting your installed themes, icons, fonts, wallpapers, or profiles):
-
-```bash
-rm -f ~/.local/bin/gnome-theme-manager ~/.local/bin/gtm \
-      ~/.local/share/applications/io.github.gnome_theme_manager.desktop \
-      ~/.local/share/icons/hicolor/scalable/apps/io.github.gnome_theme_manager.svg \
-      ~/.local/share/icons/hicolor/128x128/apps/io.github.gnome_theme_manager.png
-```
+- **Standalone install (`install.sh`)** — works even if you deleted the cloned repository:
+  ```bash
+  ~/.local/share/gnome-theme-manager/uninstall.sh
+  ```
+  (Add `--purge` to also remove `~/.config/gnome-theme-manager`; installed themes, icons, cursors, fonts, and wallpapers are never deleted.)
+- **From a repository checkout or release tarball:**
+  ```bash
+  ./uninstall.sh
+  ```
+- **Debian / Ubuntu package (`.deb`):**
+  ```bash
+  sudo apt remove gnome-theme-manager
+  ```
 
 ---
 

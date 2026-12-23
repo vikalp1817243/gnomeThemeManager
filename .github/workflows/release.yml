@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install GTK4 / Libadwaita / packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 \
+            python3-build python3-wheel python3-setuptools dpkg
+
+      - name: Run unit tests
+        run: /usr/bin/python3 -m unittest discover -s tests -v
+
+      - name: Build release artifacts (.tar.gz, .deb, .whl, SHA256SUMS.txt)
+        run: /usr/bin/python3 scripts/build_release.py
+
+      - name: Test standalone install without source directory
+        run: |
+          TMP_WORK="$(mktemp -d)"
+          TMP_PREFIX="$TMP_WORK/prefix"
+          tar -xzf dist/gnome-theme-manager-*.tar.gz -C "$TMP_WORK"
+          SRC_DIR="$(find "$TMP_WORK" -maxdepth 1 -type d -name 'gnome-theme-manager-*' | head -n 1)"
+          bash "$SRC_DIR/install.sh" --prefix "$TMP_PREFIX"
+          rm -rf "$SRC_DIR"
+          "$TMP_PREFIX/bin/gtm" --version
+          "$TMP_PREFIX/share/gnome-theme-manager/uninstall.sh" --prefix "$TMP_PREFIX"
+          rm -rf "$TMP_WORK"
+
+      - name: Inspect .deb package
+        run: |
+          dpkg-deb -I dist/*.deb
+          dpkg-deb -c dist/*.deb
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.whl
+            dist/SHA256SUMS.txt
